@@ -3,7 +3,7 @@
  * Copyright (c) 2026 dags-solid-cdk contributors.
  * Licensed under the MIT License.
  */
-import { getOwner } from "solid-js";
+import { getOwner, sharedConfig } from "solid-js";
 
 /** @internal */
 export function _assertIsFunction(target: any, errorMessage: string): true {
@@ -205,8 +205,17 @@ export function _assertIsElementWithFocus(target: any, errorMessage: string): tr
     throw new Error(errorMessage);
 }
 
+/** @internal */
 export function _assertIsOpenShadowRoot(target: any, errorMessage: string): true {
     if (target instanceof ShadowRoot && target.mode === 'closed') {
+        throw new Error(errorMessage);
+    }
+    return true;
+}
+
+/** @internal */
+export function _assertIsNotInHydrationContext(errorMessage: string): true {
+    if (sharedConfig.context) {
         throw new Error(errorMessage);
     }
     return true;

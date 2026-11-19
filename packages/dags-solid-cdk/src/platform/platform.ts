@@ -56,3 +56,4 @@ export const isSafari: boolean =
     /Safari/i.test(navigator.userAgent);
 
 export * from "./features/passive-listeners";
+export * from "./features/scrolling";

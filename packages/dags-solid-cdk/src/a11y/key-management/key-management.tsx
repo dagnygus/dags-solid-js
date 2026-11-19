@@ -1644,7 +1644,7 @@ export class _KeyManagerImpl implements KeyManager {
         return <_managerContext.Provider value={this}>{props.children}</_managerContext.Provider>
     }
 
-    /** Returns true if new item was set active */
+    /** Returns true if the new item has been activated */
     private _setNextItemActive(delta: number): boolean {
         let nextIndex = this._getNewIndexByDelta(delta);
         const currentIndex = untrack(this._activeIndex);
@@ -1672,7 +1672,7 @@ export class _KeyManagerImpl implements KeyManager {
         return false
     }
 
-    /** Returns true if new item was set active */
+    /** Returns true if the new item has been activated */
     private _setPreviousItemActive(delta: number): boolean {
         let prevIndex = this._getNewIndexByDelta(delta);
         const currentIndex = untrack(this._activeIndex);
