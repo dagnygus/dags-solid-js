@@ -100,7 +100,7 @@ export function getBttScrollAxisType(): 'normal' | 'negated' {
         scrollContainer.appendChild(content);
         document.body.appendChild(scrollContainer);
 
-        bttScrollAxisType = scrollContainer.scrollTop < 0
+        bttScrollAxisType = scrollContainer.scrollTop <= 0
             ? 'negated'
             : 'normal';
 

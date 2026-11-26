@@ -103,7 +103,7 @@ vitest.mock(import('../overlay'), (importOgModule) => {
 
 beforeAll(async () => {
     await page.viewport(1280, 720);
-})
+});
 
 afterEach(() => {
     dispose();

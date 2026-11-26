@@ -6,7 +6,7 @@
  * Not part of the public API.
  */
 
-import { Accessor, createComputed, createMemo, createSignal, getOwner, onCleanup, onMount, Setter, Signal } from "solid-js";
+import { Accessor, createComputed, createMemo, createSignal, onCleanup, onMount, Setter, Signal } from "solid-js";
 import { isDev } from "solid-js/web";
 import { _cancelTask, _createTaskObject, _scheduleAsapTask, _scheduleConcurrentTask, _Task } from "../internals/schedulers";
 import { _assertIsInOwningContext } from "../internals/common-assertions";
