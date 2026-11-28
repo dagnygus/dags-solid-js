@@ -1,8 +1,8 @@
-import { createRoot, JSX, createEffect, createSignal } from "solid-js";
+import { createRoot, JSX, createEffect, createSignal, For, onMount } from "solid-js";
 import { MountableElement, render as solidRender } from "solid-js/web";
 import { page } from "vitest/browser";
 import { _EstimatedRecordSizeStrategy, _noopVirtualScrollStrategy, estimatedItemSizeStrategy, estimatedRecordSizeStrategy } from "./strategies";
-import { VirtualFor, VirtualScrollOrientation, VirtualScrollViewport } from "../virtual-scroll";
+import { useVirtualScroll, VirtualFor, VirtualForProps, VirtualScrollOrientation, VirtualScrollViewport } from "../virtual-scroll";
 import { getBttScrollAxisType, getRtlScrollAxisType } from "../../platform/platform";
 
 const disposeBag: (() => void)[] = [];
@@ -188,6 +188,86 @@ function getWindowScrollOffset(orientation: VirtualScrollOrientation): number {
             }
         }
     }
+}
+
+function TestVirtualFor<T extends readonly any[], U extends JSX.Element, V extends JSX.Element>(
+    props: VirtualForProps<T, U, V> & { childMargin: string, containerPadding?: string }
+): JSX.Element {
+    const containerSetup = props.containerSetup;
+    const orientation = props.orientation || 'verticalTtb';
+    const isVertical = orientation.startsWith('vertical');
+    let container: HTMLDivElement = null!;
+    let expander: HTMLDivElement = null!;
+
+    onMount(() => {
+        if (typeof containerSetup === 'function') {
+            containerSetup(container, expander);
+        } else {
+            container.style.display = 'flex';
+            container.style.flexShrink = '0'
+            expander.style.flexShrink = '0';
+            if (orientation === 'verticalTtb') {
+                container.style.flexDirection = 'column';
+                container.style.overflowY = 'hidden';
+            } else if (orientation === 'verticalBtt') {
+                container.style.flexDirection = 'column-reverse';
+                container.style.overflowY = 'hidden';
+            } else if (orientation === 'horizontalLtr') {
+                container.style.flexDirection = 'row';
+                container.style.overflowX = 'hidden';
+            } else {
+                container.style.flexDirection = 'row-reverse';
+                container.style.overflowX = 'hidden';
+            }
+        }
+    });
+    
+    const virtual = useVirtualScroll({
+        strategy: props.strategy,
+        orientation,
+        get data() {
+            return props.each as any;
+        },
+        get key() {
+            return props.key
+        },
+        elementFilter: (element) => element !== expander,
+    });
+
+    createEffect(() => {
+        const size = virtual.contentSize;
+        if (orientation.startsWith('vertical')) {
+            container.style.height = `${size}px`;
+        } else {
+            container.style.width = `${size}px`;
+        }
+    });
+
+    createEffect(() => {
+        const offset = virtual.renderOffset;
+        if (isVertical) {
+            expander.style.height = `${offset}px`;
+        } else {
+            expander.style.width = `${offset}px`;
+        }
+    });
+
+    return (
+        <div 
+            ref={(el) => {
+                container = el;
+                virtual.containerRef(el);
+            }}
+            style={{ padding: props.containerPadding }}
+        >
+            <div ref={expander}></div>
+            <For each={virtual.dataSlice}>{(item, index) => (
+                <div
+                    style={{margin: props.childMargin }}
+                >{props.children(item, index)}</div>)
+            }</For>
+        </div>
+    );
 }
 
 vitest.mock(import('./strategies'), (importOgModule) => {
@@ -480,7 +560,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         });
         disposeBag.push(() => strategy.detach());
 
-        await Awaiter.asap();
+        await Awaiter.afterAnimationFrame();
         expect(strategy.renderCount).toBe(3);
 
         // Exposing only one element instead of three
@@ -634,7 +714,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         });
         disposeBag.push(() => strategy.detach());
 
-        await Awaiter.asap();
+        await Awaiter.afterAnimationFrame();
         expect(strategy.renderCount).toBe(2);
         expect(strategy.contentSize).toBe(100); // estimated 2 * 50px
 
@@ -805,6 +885,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
     it('Should dynamically update contentSize as items with non-average sizes are measured during scrolling (verticalTtb).', async () => {
         const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const spy = vitest.spyOn(strategy, 'onDomContentChanged');
         const items = Array.from({ length: 30 }, (_, i) => i);
         let viewportEl!: HTMLDivElement;
 
@@ -824,7 +905,9 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
+
+        expect(spy).toHaveBeenCalledTimes(1);
+        
 
         // Initially 8 items (0..7) are rendered: indices 0, 3, 6 are 80px (3 * +30px = +90px)
         // Initial estimated contentSize was 30 * 50 = 1500px -> measured becomes 1590px
@@ -834,7 +917,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Scroll down to 500px -> new slice covers indices 7..16 (indices 9, 12, 15 are 80px -> another 3 * +30px = +90px)
         scrollElementTo(viewportEl, 'verticalTtb', 500);
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(6);
@@ -862,7 +944,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
         scrollElementTo(viewportEl, 'verticalBtt', 0);
         await Awaiter.afterAnimationFrame();
 
@@ -874,7 +955,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Scroll upward to 500px -> new slice covers indices 6..15 (indices 9, 12, 15 are 80px -> another 3 * +30px = +90px)
         scrollElementTo(viewportEl, 'verticalBtt', 500);
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(6);
@@ -902,7 +982,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // Initially 8 items (0..7) are rendered: indices 0, 3, 6 are 80px (3 * +30px = +90px)
         // Initial estimated contentSize was 30 * 50 = 1500px -> measured becomes 1590px
@@ -912,7 +991,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Scroll right to 500px -> new slice covers indices 6..15 (indices 9, 12, 15 are 80px -> another 3 * +30px = +90px)
         scrollElementTo(viewportEl, 'horizontalLtr', 500);
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(6);
@@ -983,7 +1061,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // Initially estimated 8 items (400px / 50px), measured at 30px each -> 8 * -20px = -160px
         // contentSize shrinks from 1500px to 1340px, and totalDelta < 0 triggers re-calculation to fill the viewport (14 items * 30px = 420px -> 14 * -20px = -280px -> 1220px)
@@ -995,7 +1072,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // offsetStart = 300px -> index 10 (300px), offsetEnd = 800px -> items 10..26 (17 items, indices 14..26 newly measured: 13 * -20px = -260px)
         // contentSize shrinks further from 1220px to 960px
         scrollElementTo(viewportEl, 'verticalTtb', 400);
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
@@ -1031,7 +1107,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // Initially estimated 8 items (400px / 50px), measured at 30px each -> 8 * -20px = -160px
         // contentSize shrinks from 1500px to 1340px, and totalDelta < 0 triggers re-calculation to fill the viewport (14 items * 30px = 420px -> 14 * -20px = -280px -> 1220px)
@@ -1043,7 +1118,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // offsetStart = 300px -> index 10 (300px), offsetEnd = 800px -> items 10..26 (17 items, indices 14..26 newly measured: 13 * -20px = -260px)
         // contentSize shrinks further from 1220px to 960px
         scrollElementTo(viewportEl, 'verticalBtt', 400);
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
@@ -1078,7 +1152,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // Initially estimated 8 items (400px / 50px), measured at 30px each -> 8 * -20px = -160px
         // contentSize shrinks from 1500px to 1340px, and totalDelta < 0 triggers re-calculation to fill the viewport (14 items * 30px = 420px -> 14 * -20px = -280px -> 1220px)
@@ -1090,7 +1163,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // offsetStart = 300px -> index 10 (300px), offsetEnd = 800px -> items 10..26 (17 items, indices 14..26 newly measured: 13 * -20px = -260px)
         // contentSize shrinks further from 1220px to 960px
         scrollElementTo(viewportEl, 'horizontalLtr', 400);
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
@@ -1126,7 +1198,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // Initially estimated 8 items (400px / 50px), measured at 30px each -> 8 * -20px = -160px
         // contentSize shrinks from 1500px to 1340px, and totalDelta < 0 triggers re-calculation to fill the viewport (14 items * 30px = 420px -> 14 * -20px = -280px -> 1220px)
@@ -1138,7 +1209,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // offsetStart = 300px -> index 10 (300px), offsetEnd = 800px -> items 10..26 (17 items, indices 14..26 newly measured: 13 * -20px = -260px)
         // contentSize shrinks further from 1220px to 960px
         scrollElementTo(viewportEl, 'horizontalRtl', 400);
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
@@ -1178,7 +1248,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
             document.body.appendChild(document.createElement('div'))
         );
 
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         // All 10 items fit in viewport (400px + 100px = 500px > 250px)
@@ -1224,7 +1293,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // Initially: viewport (300) + buffer (100) = 400px -> 8 records * 3 = 24 items
         expect(strategy.startIndex).toBe(0);
         expect(strategy.renderCount).toBe(24);
-        expect(strategy.contentSize).toBe(1000);
+        expect(strategy.contentSize).toBe(1030);
 
         // Scroll to 400px -> offsetStart = 300px (record 6, startIndex = 18, renderOffset = 300px)
         scrollElementTo(viewportEl, 'verticalTtb', 400);
@@ -1732,11 +1801,9 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // Scroll down to 1000px and measure items there
         scrollElementTo(viewportEl, 'verticalTtb', 1000);
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBeGreaterThan(0);
@@ -1767,7 +1834,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // Viewport (720px) + buffer (100px) = 820px -> 9 items (0..8)
         expect(strategy.startIndex).toBe(0);
@@ -1777,7 +1843,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Scroll window down by 1000px -> offsetStart = 900px (item 9, renderOffset = 900px)
         scrollWindowTo('verticalTtb', 1000);
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(9);
@@ -1800,7 +1865,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // Viewport (1280px) + buffer (100px) = 1380px -> 14 items (0..13)
         expect(strategy.startIndex).toBe(0);
@@ -1810,7 +1874,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Scroll window right by 1000px -> offsetStart = 900px (item 9, renderOffset = 900px)
         scrollWindowTo('horizontalLtr', 1000);
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(9);
@@ -1857,8 +1920,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // Scroll window left by 1000px -> offsetStart = 900px (item 9, renderOffset = 900px)
         scrollWindowTo('horizontalRtl', 1000);
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(9);
         expect(strategy.renderOffset).toBe(900);
@@ -1884,12 +1945,9 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // 1. Jump straight to 2000px so item 9 (at 900px) stays unmeasured
         scrollWindowTo('verticalTtb', 2000);
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // 2. Scroll backward to 1000px -> item 9 (at 900px < 1000px) is measured at 160px (+60px) -> anchored to 1060px
         scrollWindowTo('verticalTtb', 1000);
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(getWindowScrollOffset('verticalTtb')).toBe(1060);
@@ -1915,12 +1973,9 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // 1. Jump straight to 2500px so item 15 (at 1500px) stays unmeasured
         scrollWindowTo('horizontalLtr', 2500);
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // 2. Scroll backward to 1600px -> item 15 (at 1500px < 1600px) is measured at 160px (+60px) -> anchored to 1660px
         scrollWindowTo('horizontalLtr', 1600);
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(getWindowScrollOffset('horizontalLtr')).toBe(1660);
@@ -1960,12 +2015,9 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // 1. Jump straight to 2500px so item 15 (at 1500px) stays unmeasured
         scrollWindowTo('horizontalRtl', 2500);
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // 2. Scroll backward to 1600px -> item 15 (at 1500px < 1600px) is measured at 160px (+60px) -> anchored to 1660px
         scrollWindowTo('horizontalRtl', 1600);
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(getWindowScrollOffset('horizontalRtl')).toBe(1660);
@@ -1986,7 +2038,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // At 720px height: 720 + 100 = 820px -> 9 items
         expect(strategy.renderCount).toBe(9);
@@ -1994,7 +2045,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         try {
             // Shrink window height to 400px -> 400 + 100 = 500px -> 5 items
             await page.viewport(1280, 1100);
-            await Awaiter.afterAnimationFrame();
             await Awaiter.afterAnimationFrame();
 
             expect(strategy.renderCount).toBe(12);
@@ -2017,7 +2067,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // At 1280px width: 1280 + 100 = 1380px -> 14 items
         expect(strategy.renderCount).toBe(14);
@@ -2025,7 +2074,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         try {
             // Expand window width to 1680px -> 1680 + 100 = 1780px -> 18 items
             await page.viewport(1680, 720);
-            await Awaiter.afterAnimationFrame();
             await Awaiter.afterAnimationFrame();
 
             expect(strategy.renderCount).toBe(18);
@@ -2070,7 +2118,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
             // Expand window width to 1680px -> 1680 + 100 = 1780px -> 18 items
             await page.viewport(1680, 720);
             await Awaiter.afterAnimationFrame();
-            await Awaiter.afterAnimationFrame();
 
             expect(strategy.renderCount).toBe(18);
         } finally {
@@ -2098,14 +2145,12 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // At 300px height + 100px buffer = 400px -> 8 items
         expect(strategy.renderCount).toBe(8);
 
         // Expand viewport height to 600px -> 600px + 100px = 700px -> 14 items
         viewportEl.style.height = '600px';
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.renderCount).toBe(14);
@@ -2139,7 +2184,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Expand viewport height to 600px -> 600px + 100px = 700px -> 14 items
         viewportEl.style.height = '600px';
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.renderCount).toBe(14);
@@ -2175,14 +2219,12 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // At 300px width + 100px buffer = 400px -> 8 items
         expect(strategy.renderCount).toBe(8);
 
         // Expand viewport width to 600px -> 600px + 100px = 700px -> 14 items
         viewportEl.style.width = '600px';
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.renderCount).toBe(14);
@@ -2217,7 +2259,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // Expand viewport width to 600px -> 600px + 100px = 700px -> 14 items
         viewportEl.style.width = '600px';
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         expect(strategy.renderCount).toBe(14);
     });
@@ -2244,7 +2285,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // At 200px width, each item is 100px tall (matches estimatedSize = 100px) -> 4 items rendered, contentSize = 2000px
         expect(strategy.renderCount).toBe(4);
@@ -2252,8 +2292,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Expand cross-axis width from 200px to 400px -> items become 200px tall (+100px each)
         viewportEl.style.width = '400px';
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         // 4 rendered items grew from 100px to 200px (+400px total) -> contentSize = 2400px
@@ -2291,8 +2329,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Expand cross-axis width from 200px to 400px -> items become 200px tall (+100px each)
         viewportEl.style.width = '400px';
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         // 4 rendered items grew from 100px to 200px (+400px total) -> contentSize = 2400px
@@ -2332,7 +2368,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // At 200px container height, each item is 100px wide -> 4 items rendered, contentSize = 2000px
         expect(strategy.renderCount).toBe(4);
@@ -2340,8 +2375,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Expand container cross-axis height from 200px to 400px -> items become 200px wide (+100px each)
         containerEl.style.height = '400px';
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         // 4 rendered items grew from 100px to 200px (+400px total) -> contentSize = 2400px
@@ -2393,8 +2426,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // Expand container cross-axis height from 200px to 400px -> items become 200px wide (+100px each)
         containerEl.style.height = '400px';
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // 4 rendered items grew from 100px to 200px (+400px total) -> contentSize = 2400px
         expect(strategy.contentSize).toBe(2400);
@@ -2432,8 +2463,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // Expand viewport width (cross-axis) from 200px to 400px -> items become 200px tall (+100px each)
         viewportEl.style.width = '400px';
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // 4 rendered items grew from 100px to 200px (+400px total) -> contentSize = 2400px
         expect(strategy.contentSize).toBe(2400);
@@ -2461,7 +2490,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // At 200px height, each item is 100px wide -> 4 items fit in 300px + 100px = 400px, contentSize = 2000px
         expect(strategy.renderCount).toBe(4);
@@ -2469,8 +2497,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Expand viewport height (cross-axis) from 200px to 400px -> items become 200px wide (+100px each)
         viewportEl.style.height = '400px';
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         // 4 rendered items grew from 100px to 200px (+400px total) -> contentSize = 2400px
@@ -2509,8 +2535,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // Expand viewport height (cross-axis) from 200px to 400px -> items become 200px wide (+100px each)
         viewportEl.style.height = '400px';
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // 4 rendered items grew from 100px to 200px (+400px total) -> contentSize = 2400px
         expect(strategy.contentSize).toBe(2400);
@@ -2538,7 +2562,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
             );
 
             await Awaiter.afterAnimationFrame();
-            await Awaiter.afterAnimationFrame();
 
             // At 400x720: viewport (720) + buffer (100) = 820px -> 9 items (9 * 100px = 900px), contentSize = 2000px
             expect(strategy.renderCount).toBe(9);
@@ -2546,8 +2569,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
             // Expand window width (cross-axis) from 400px to 800px -> items become 200px tall (+100px each)
             await page.viewport(800, 720);
-            await Awaiter.afterAnimationFrame();
-            await Awaiter.afterAnimationFrame();
             await Awaiter.afterAnimationFrame();
 
             // 9 rendered items grew from 100px to 200px (+900px total) -> contentSize = 2900px
@@ -2589,7 +2610,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
             );
 
             await Awaiter.afterAnimationFrame();
-            await Awaiter.afterAnimationFrame();
 
             // At 1280x200: viewport (1280) + buffer (100) = 1380px -> 14 items (14 * 100px = 1400px), contentSize = 3000px
             expect(strategy.renderCount).toBe(14);
@@ -2597,8 +2617,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
             // Expand window height (cross-axis) from 200px to 400px -> items become 200px wide (+100px each)
             await page.viewport(1280, 400);
-            await Awaiter.afterAnimationFrame();
-            await Awaiter.afterAnimationFrame();
             await Awaiter.afterAnimationFrame();
 
             // 14 rendered items grew from 100px to 200px (+1400px total) -> contentSize = 4400px
@@ -2653,8 +2671,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
             // Expand window height (cross-axis) from 200px to 400px -> items become 200px wide (+100px each)
             await page.viewport(1280, 400);
             await Awaiter.afterAnimationFrame();
-            await Awaiter.afterAnimationFrame();
-            await Awaiter.afterAnimationFrame();
 
             // 14 rendered items grew from 100px to 200px (+1400px total) -> contentSize = 4400px
             expect(strategy.contentSize).toBe(4400);
@@ -2683,7 +2699,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         expect(strategy.renderCount).toBe(8);
         expect(strategy.contentSize).toBe(2000);
@@ -2692,7 +2707,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Appending items changes container height (contentSize) via ResizeObserver without changing cross-axis or viewport size
         strategy.onDataLengthChanged(60);
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(updateSpy).not.toHaveBeenCalled();
@@ -2717,7 +2731,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // At 200px width, each item is 100px tall -> 9 items fit in 720px + 100px = 820px -> contentSize = 2000px
         expect(strategy.renderCount).toBe(9);
@@ -2725,8 +2738,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Expand host width to 400px -> items become 200px tall (+100px each for 9 rendered items = +900px)
         host.style.width = '400px';
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.contentSize).toBe(2900);
@@ -2759,7 +2770,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // At 200px height, each item is 100px wide -> 14 items fit in 1280px + 100px = 1380px -> contentSize = 3000px
         expect(strategy.renderCount).toBe(14);
@@ -2767,8 +2777,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Expand host height to 400px -> items become 200px wide (+100px each for 14 rendered items = +1400px)
         host.style.height = '400px';
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.contentSize).toBe(4400);
@@ -2814,8 +2822,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // Expand host height to 400px -> items become 200px wide (+100px each for 14 rendered items = +1400px)
         host.style.height = '400px';
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         expect(strategy.contentSize).toBe(4400);
     });
@@ -2842,7 +2848,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
             );
 
             await Awaiter.afterAnimationFrame();
-            await Awaiter.afterAnimationFrame();
 
             // At 1280x720: viewport (720) + buffer (100) = 820px -> 3 items (3 * 320px = 960px), contentSize = 3200px
             expect(strategy.renderCount).toBe(3);
@@ -2850,7 +2855,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
             // Shrink window width (cross-axis) from 1280px to 640px -> items shrink from 320px to 160px tall
             await page.viewport(640, 720);
-            await Awaiter.afterAnimationFrame();
             await Awaiter.afterAnimationFrame();
             await Awaiter.afterAnimationFrame();
             await Awaiter.afterAnimationFrame();
@@ -2895,7 +2899,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
             );
 
             await Awaiter.afterAnimationFrame();
-            await Awaiter.afterAnimationFrame();
 
             // At 1280x720: viewport (1280) + buffer (100) = 1380px -> 4 items (4 * 360px = 1440px), contentSize = 3600px
             expect(strategy.renderCount).toBe(4);
@@ -2906,11 +2909,10 @@ describe('_EstimatedRecordSizeStrategy', () => {
             await Awaiter.afterAnimationFrame();
             await Awaiter.afterAnimationFrame();
             await Awaiter.afterAnimationFrame();
-            await Awaiter.afterAnimationFrame();
 
             // At 1280x360: 1380px / 180px -> 8 items fit in viewport+buffer (8 * 180px = 1440px) + 2 unmeasured items * 360px (720px) = 2160px
             expect(strategy.renderCount).toBe(8);
-            expect(strategy.contentSize).toBe(2340);
+            expect(strategy.contentSize).toBe(2160);
         } finally {
             await page.viewport(1280, 720);
         }
@@ -2963,11 +2965,10 @@ describe('_EstimatedRecordSizeStrategy', () => {
             await Awaiter.afterAnimationFrame();
             await Awaiter.afterAnimationFrame();
             await Awaiter.afterAnimationFrame();
-            await Awaiter.afterAnimationFrame();
 
             // At 1280x360: 1380px / 180px -> 8 items fit in viewport+buffer (8 * 180px = 1440px) + 2 unmeasured items * 360px (720px) = 2160px
             expect(strategy.renderCount).toBe(8);
-            expect(strategy.contentSize).toBe(2340);
+            expect(strategy.contentSize).toBe(2160);
         } finally {
             await page.viewport(1280, 720);
         }
@@ -2995,7 +2996,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // At 400x300: viewport (300) + buffer (100) = 400px -> 4 items (4 * 100px = 400px), contentSize = 1000px
         expect(strategy.renderCount).toBe(4);
@@ -3003,8 +3003,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Shrink viewport width (cross-axis) from 400px to 200px -> items shrink from 100px to 50px tall
         viewportEl.style.width = '200px';
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
@@ -3048,8 +3046,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // At 200x300: 400px / 50px -> 8 items fit in viewport+buffer (8 * 50px = 400px) + 2 unmeasured items * 100px (200px) = 600px
         expect(strategy.renderCount).toBe(8);
@@ -3086,8 +3082,6 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Shrink viewport height (cross-axis) from 400px to 200px -> items shrink from 100px to 50px wide
         viewportEl.style.height = '200px';
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
@@ -3131,11 +3125,316 @@ describe('_EstimatedRecordSizeStrategy', () => {
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
-        await Awaiter.afterAnimationFrame();
 
         // At 300x200: 400px / 50px -> 8 items fit in viewport+buffer (8 * 50px = 400px) + 2 unmeasured items * 100px (200px) = 600px
         expect(strategy.renderCount).toBe(8);
         expect(strategy.contentSize).toBe(600);
+    });
+
+    it('Should measure records including vertical child margins and update range on scroll (Element viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ height: '300px', overflow: 'auto' }}
+                >
+                    {/* Each child is 40px tall + 5px top & 5px bottom margin = 50px per record in flex layout */}
+                    <TestVirtualFor each={items} strategy={strategy} orientation="verticalTtb" childMargin="5px 0px">
+                        {(item) => <div style={{ height: '40px' }}>{item}</div>}
+                    </TestVirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+
+        // 300px viewport + 100px buffer = 400px -> 8 records (50px each), total contentSize = 20 * 50px = 1000px
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.renderCount).toBe(9);
+        expect(strategy.renderOffset).toBe(0);
+        expect(strategy.contentSize).toBe(995);
+
+        // Scroll to 500px -> offsetStart = 400px -> record 8 (renderOffset = 400px)
+        scrollElementTo(viewportEl, 'verticalTtb', 500);
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(395);
+        expect(strategy.contentSize).toBe(990);
+    });
+
+    it('Should measure records including horizontal child margins and update range on scroll (Element viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ width: '300px', height: '100px', overflow: 'auto' }}
+                >
+                    {/* 40px width + 5px left & 5px right margin = 50px per record */}
+                    <TestVirtualFor each={items} strategy={strategy} orientation="horizontalLtr" childMargin="0px 5px">
+                        {(item) => <div style={{ width: '40px', height: '100%' }}>{item}</div>}
+                    </TestVirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.renderCount).toBe(9);
+        expect(strategy.renderOffset).toBe(0);
+        expect(strategy.contentSize).toBe(995);
+
+        scrollElementTo(viewportEl, 'horizontalLtr', 500);
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(395);
+        expect(strategy.contentSize).toBe(990);
+    });
+
+    it('Should measure records including horizontal child margins and update range on scroll (Element viewport, horizontalRtl).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ width: '300px', height: '100px', overflow: 'auto', display: 'flex', 'flex-direction': 'row-reverse' }}
+                >
+                    {/* 40px width + 5px left & 5px right margin = 50px per record */}
+                    <TestVirtualFor each={items} strategy={strategy} orientation="horizontalRtl" childMargin="0px 5px">
+                        {(item) => <div style={{ width: '40px', height: '100%' }}>{item}</div>}
+                    </TestVirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        scrollElementTo(viewportEl, 'horizontalRtl', 0);
+        await Awaiter.afterAnimationFrame();
+
+        // In row-reverse, record 0 has 5px right margin + 40px box = 45px, records 1..8 have 50px -> 9 records rendered, contentSize = 995px
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.renderCount).toBe(9);
+        expect(strategy.renderOffset).toBe(0);
+        expect(strategy.contentSize).toBe(995);
+
+        scrollElementTo(viewportEl, 'horizontalRtl', 500);
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(395);
+        expect(strategy.contentSize).toBe(990);
+    });
+
+    it('Should measure records including vertical child margins and update range on scroll (Element viewport, verticalBtt).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ height: '300px', overflow: 'auto', display: 'flex', 'flex-direction': 'column-reverse' }}
+                >
+                    <TestVirtualFor each={items} strategy={strategy} orientation="verticalBtt" childMargin="5px 0px">
+                        {(item) => <div style={{ height: '40px' }}>{item}</div>}
+                    </TestVirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        scrollElementTo(viewportEl, 'verticalBtt', 0);
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.renderCount).toBe(9); //5px margin bottom
+        expect(strategy.renderOffset).toBe(0);
+        expect(strategy.contentSize).toBe(995);
+
+        scrollElementTo(viewportEl, 'verticalBtt', 500);
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(395);
+        expect(strategy.contentSize).toBe(990);
+    });
+
+    it('Should account for containerPadding on the start edge when measuring items (element viewport).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 10 }, (_, i) => i);
+
+        render(
+            () => (
+                <VirtualScrollViewport style={{ height: '300px', overflow: 'auto' }}>
+                    {/* Top padding 30px adds +30px to the first record's measured extent (50px + 30px = 80px) */}
+                    <TestVirtualFor
+                        each={items}
+                        strategy={strategy}
+                        orientation="verticalTtb"
+                        childMargin="0px"
+                        containerPadding="30px 0px 0px 0px"
+                    >
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </TestVirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+
+        // Record 0 = 50px + 30px top padding = 80px; records 1..9 = 9 * 50px = 450px -> total 530px
+        expect(strategy.contentSize).toBe(530);
+    });
+
+    it('Should measure records including vertical child margins and update range on scroll (Window viewport, verticalTtb).', async () => {
+        // Window viewport height is 720px (set in beforeAll)
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 40 }, (_, i) => i);
+
+        render(
+            () => (
+                <TestVirtualFor each={items} strategy={strategy} orientation="verticalTtb" childMargin="5px 0px">
+                    {(item) => <div style={{ height: '40px' }}>{item}</div>}
+                </TestVirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+
+        // Record 0 = 45px, records 1..15 = 15 * 50px = 750px -> 795px < 820px (720 + 100) -> 17 records rendered (0..16), contentSize = 1995px
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.renderCount).toBe(17);
+        expect(strategy.renderOffset).toBe(0);
+        expect(strategy.contentSize).toBe(1995);
+
+        // Scroll window down by 1000px -> offsetStart = 900px -> record 18 (45 + 17 * 50 = 895px < 900px < 945px)
+        scrollWindowTo('verticalTtb', 1000);
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(18);
+        expect(strategy.renderOffset).toBe(895);
+        expect(strategy.contentSize).toBe(1990);
+    });
+
+    it('Should measure records including horizontal child margins and update range on scroll (Window viewport, horizontalLtr).', async () => {
+        // Window viewport width is 1280px (set in beforeAll)
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 60 }, (_, i) => i);
+
+        render(
+            () => (
+                <TestVirtualFor each={items} strategy={strategy} orientation="horizontalLtr" childMargin="0px 5px">
+                    {(item) => <div style={{ width: '40px', height: '100px' }}>{item}</div>}
+                </TestVirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+
+        // Record 0 = 45px, records 1..26 = 26 * 50px = 1300px -> 1345px < 1380px (1280 + 100) -> 28 records rendered (0..27), contentSize = 1995px
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.renderCount).toBe(28);
+        expect(strategy.renderOffset).toBe(0);
+        expect(strategy.contentSize).toBe(2995);
+
+        // Scroll window right by 1000px -> offsetStart = 900px -> record 18 (45 + 17 * 50 = 895px < 900px < 945px)
+        scrollWindowTo('horizontalLtr', 1000);
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(18);
+        expect(strategy.renderOffset).toBe(895);
+        expect(strategy.contentSize).toBe(2990);
+    });
+
+    it('Should measure records including horizontal child margins and update range on scroll (Window viewport, horizontalRtl).', async () => {
+        // Window viewport width is 1280px (set in beforeAll)
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 60 }, (_, i) => i);
+        document.documentElement.dir = 'rtl';
+
+        render(
+            () => (
+                <TestVirtualFor
+                    containerSetup={(container, expander) => {
+                        container.style.display = 'flex';
+                        container.style.flexDirection = 'row';
+                        container.style.flexShrink = '0';
+                        container.style.overflowX = 'hidden';
+                        expander.style.flexShrink = '0';
+                    }}
+                    each={items}
+                    strategy={strategy}
+                    orientation="horizontalRtl"
+                    childMargin="0px 5px"
+                >
+                    {(item) => <div style={{ width: '40px', height: '100px' }}>{item}</div>}
+                </TestVirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        scrollWindowTo('horizontalRtl', 0);
+        await Awaiter.afterAnimationFrame();
+
+        // Record 0 = 45px, records 1..26 = 26 * 50px = 1300px -> 1345px < 1380px (1280 + 100) -> 28 records rendered (0..27), contentSize = 1995px
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.renderCount).toBe(28);
+        expect(strategy.renderOffset).toBe(0);
+        expect(strategy.contentSize).toBe(2995);
+
+        // Scroll window left by 1000px -> offsetStart = 900px -> record 18 (45 + 17 * 50 = 895px < 900px < 945px)
+        scrollWindowTo('horizontalRtl', 1000);
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(18);
+        expect(strategy.renderOffset).toBe(895);
+        expect(strategy.contentSize).toBe(2990);
+    });
+
+    it('Should account for containerPadding on the start edge when measuring items (Window viewport).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 10 }, (_, i) => i);
+
+        render(
+            () => (
+                <TestVirtualFor
+                    each={items}
+                    strategy={strategy}
+                    orientation="verticalTtb"
+                    childMargin="0px"
+                    containerPadding="30px 0px 0px 0px"
+                >
+                    {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                </TestVirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+
+        // Record 0 = 50px + 30px top padding = 80px; records 1..9 = 9 * 50px = 450px -> total 530px
+        expect(strategy.contentSize).toBe(530);
     });
 });

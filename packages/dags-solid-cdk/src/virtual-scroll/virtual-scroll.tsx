@@ -2,7 +2,7 @@ import { Accessor, createContext, createEffect, createRenderEffect, createSignal
 import { createStore, reconcile } from "solid-js/store";
 import { _cancelTask, _createTaskObject, _scheduleAnimationFrameTask, _scheduleAsapTask } from "../internals/schedulers";
 import { Dynamic, isDev } from "solid-js/web";
-import { _assertIsArray, _assertIsElement, _assertIsFalsy, _assertIsFunction, _assertIsInOwningContext, _assertIsNotInHydrationContext, _assertIsObjectExcludingArray, _assertIsOneOf, _assertIsOptionalFunction, _assertIsOptionalString, _assertIsString } from "../internals/common-assertions";
+import { _assertIsArray, _assertIsElement, _assertIsFalsy, _assertIsFunction, _assertIsInOwningContext, _assertIsNotInHydrationContext, _assertIsObjectExcludingArray, _assertIsOneOf, _assertIsOptionalFunction, _assertIsOptionalString, _assertIsString, _assertIsTruthy } from "../internals/common-assertions";
 
 export type VirtualScrollOrientation = 'verticalTtb' | 'verticalBtt' | 'horizontalRtl' | 'horizontalLtr';
 
@@ -203,13 +203,23 @@ export interface VirtualScrollStrategy {
 
     /**
      * Notifies the strategy that child elements inside the container have been
-     * added, removed, or resized.
+     * added, removed.
      *
      * Strategies that rely on DOM measurements use this hook to measure newly
      * rendered items and adjust {@link contentSize}, {@link renderOffset}, or
      * scroll anchoring accordingly.
      */
     onDomContentChanged(): void;
+
+    /**
+     * Notifies the strategy that child elements inside the container have been
+     * resized.
+     *
+     * Strategies that rely on DOM measurements use this hook to measure newly
+     * rendered items and adjust {@link contentSize}, {@link renderOffset}, or
+     * scroll anchoring accordingly.
+     */
+    onDomContentResized(): void;
 }
 
 /**
@@ -325,7 +335,7 @@ export interface UseVirtualScrollResult<T> {
      * @throws `Error` when `element` is not an {@link Element} instance.
      * @throws `Error` when the ref callback is invoked more than once.
      */
-    containerRef: (element: Element) => void;
+    containerRef: (element: ElementCSSInlineStyle) => void;
 }
 
 /**
@@ -358,7 +368,8 @@ function _assertIsVirtualScrollStrategy(target: any, errorMessagePrefix: string)
         typeof target.attach === 'function' &&
         typeof target.detach === 'function' &&
         typeof target.onDataLengthChanged === 'function' &&
-        typeof target.onDomContentChanged === 'function'
+        typeof target.onDomContentChanged === 'function' &&
+        typeof target.onDomContentResized === 'function'
     ) { return true; }
 
     throw new Error(`${errorMessagePrefix}: Invalid argument. The \'strategy\' property has an invalid shape.`)
@@ -436,13 +447,11 @@ export function useVirtualScroll<T>(options: UseVirtualScrollOptions<T>): UseVir
     const orientation = options.orientation || 'verticalTtb';
     const [dataSlice, setDataSlice] = createStore<T[]>([]);
     const getKey = untrack.bind(null, () => options.key ? { key: options.key } : undefined) as any;
-    const elementFilter = options.elementFilter;
+    const elementFilter = options.elementFilter || (() => true);
     const viewportGetter = useContext(_viewportContext)
     const newlyObserved = new WeakSet<Node>();
-    const domChangedTask = _createTaskObject(() => {
-        scheduledOnRaf = false;
-        strategy.onDomContentChanged();
-    });
+    const childrenObserverOptions: MutationObserverInit = { attributes: true, attributeFilter: ['style', 'class'] };
+    const domChangedTask = _createTaskObject(strategy.onDomContentChanged.bind(strategy));
     const resizeObserver = new ResizeObserver((entries) => {
         let hasRealResize = false;
         for (const entry of entries) {
@@ -453,77 +462,104 @@ export function useVirtualScroll<T>(options: UseVirtualScrollOptions<T>): UseVir
             }
         }
         if (hasRealResize) {
-            if (scheduledOnRaf) { 
-                _cancelTask(domChangedTask);
-                scheduledOnRaf = false;
-            }
-            _scheduleAsapTask(domChangedTask);
+            strategy.onDomContentResized();
         }
     });
-    const mutationObserver = new MutationObserver((records) => {
+    const containerObserver = new MutationObserver((records) => {
         let shouldSchedule = false
         for (const record of records) {
-            const { addedNodes, removedNodes } = record;
+            const { addedNodes, removedNodes, attributeName, type } = record;
             
-            for (const node of removedNodes) {
-                if (isDev && node.nodeType === Node.TEXT_NODE && (node as Text).data.trim()) {
-                    throw new Error(
-                        'useVirtualScroll(): Invalid container structure. The container can ' +
-                        'only contain element nodes (text nodes and comments are not supported).'
-                    );
+            if (type === 'attributes') {
+                if (attributeName === 'style') {
+                    const style = (container as any as ElementCSSInlineStyle).style;
+                    const newGap = style.gap;
+                    const newRowGap =  style.rowGap;
+                    const newColumnGap = style.columnGap;
+
+                    if (gap !== newGap || rowGap !== newRowGap || columnGap !== newColumnGap) {
+                        gap = newGap;
+                        rowGap = newRowGap;
+                        columnGap = newColumnGap;
+                        shouldSchedule = true
+                    }
+                } else {
+                    shouldSchedule = true;
                 }
-                if (node.nodeType === Node.ELEMENT_NODE) {
-                    if (elementFilter) {
-                        if (elementFilter(node  as any)) {
-                            resizeObserver.unobserve(node as any);
-                            shouldSchedule = true;
-                        }
-                    } else {
+            } else {
+                let disconnected = false;
+                if (removedNodes.length) {
+                    childrenObserver.disconnect();
+                    disconnected = true;
+                }
+
+                for (const node of removedNodes) {
+                    if (node.nodeType === Node.ELEMENT_NODE && elementFilter(node as any)) {
                         resizeObserver.unobserve(node as any);
                         shouldSchedule = true;
                     }
                 }
-            }
-
-            for (const node of addedNodes) {
-                if (isDev && node.nodeType === Node.TEXT_NODE && (node as Text).data.trim()) {
-                    throw new Error(
-                        'useVirtualScroll(): Invalid container structure. The container can ' +
-                        'only contain element nodes (text nodes and comments are not supported).'
-                    );
-                }
-                if (node.nodeType === Node.ELEMENT_NODE) {
-                    if (elementFilter) {
-                        if (elementFilter(node as any)) {
-                            newlyObserved.add(node);
-                            resizeObserver.observe(node as any);
-                            shouldSchedule = true;
-                        }
-                    } else {
+    
+                for (const node of addedNodes) {
+                    if (isDev && node.nodeType === Node.TEXT_NODE && (node as Text).data.trim()) {
+                        throw new Error(
+                            'useVirtualScroll(): Invalid container structure. The container can ' +
+                            'only contain element nodes (text nodes and comments are not supported).'
+                        );
+                    }
+                    if (node.nodeType === Node.ELEMENT_NODE && elementFilter(node as any)) {
                         newlyObserved.add(node);
                         resizeObserver.observe(node as any);
                         shouldSchedule = true;
+                        if (disconnected) { continue; }
+                        childrenObserver.observe(node, childrenObserverOptions);
+                    }
+                }
+
+                if (disconnected) {
+                    const children = container.children;
+                    for (const child of children) {
+                        if (elementFilter(child)) {
+                            childrenObserver.observe(child, childrenObserverOptions);
+                        }
                     }
                 }
             }
 
+
         }
 
         if (shouldSchedule) {
-            _scheduleAnimationFrameTask(domChangedTask);
-            scheduledOnRaf = true;
+            _scheduleAsapTask(domChangedTask);
         }
     });
-    let scheduledOnRaf = false;
+    const childrenObserver = new MutationObserver(_scheduleAsapTask.bind(null, domChangedTask));
+
     let dataLength = options.data.length;
     let container!: Element;
+    let gap: string;
+    let rowGap: string;
+    let columnGap: string;
 
     onMount(() => {
         if (!container) {
             throw new Error('useVirtualScroll().containerRef: The containerRef callback must be attached to a JSX element!');
         }
-        mutationObserver.observe(container, { childList: true });
-        const viewport = viewportGetter?.() || window
+        const style = (container as any as ElementCSSInlineStyle).style;
+        const viewport = viewportGetter?.() || window;
+        const children = container.children;
+
+        gap = style.gap;
+        rowGap = style.rowGap;
+        columnGap = style.columnGap;
+        containerObserver.observe(container, { childList: true, attributes: true, attributeFilter: [ 'style', 'class' ] });
+
+        for (const child of children) {
+            if (elementFilter(child)) {
+                childrenObserver.observe(child, childrenObserverOptions);
+            }
+        }
+
         strategy.attach({
             viewport,
             container,
@@ -551,7 +587,8 @@ export function useVirtualScroll<T>(options: UseVirtualScrollOptions<T>): UseVir
     onCleanup(() => {
         strategy.detach();
         resizeObserver.disconnect();
-        mutationObserver.disconnect();
+        containerObserver.disconnect();
+        childrenObserver.disconnect();
         _cancelTask(domChangedTask);
     });
 
@@ -569,9 +606,12 @@ export function useVirtualScroll<T>(options: UseVirtualScrollOptions<T>): UseVir
             ) && _assertIsFalsy(
                 container,
                 'useVirtualScroll().containerRef: The containerRef callback can only be attached to a single element!'
+            ) && _assertIsTruthy(
+                el.style,
+                'useVirtualScroll().containerRef: Invalid element! Expected an element supporting inline styles (such as HTMLElement or SVGElement).'
             )
 
-            container = el;
+            container = el as any;
         }
     }
 }

@@ -47,9 +47,9 @@ let _rafRequested = false; //Pending macrotask or looping;
 let _asyncRequested = false; //Pending macrotask or looping;
 let _asapRequested = false; //Pending microtask or looping;
 let _postPaintRequested = false; //Pending or looping;
-let _postPaintExecuting = false; //Looping
-let _measureRequested = false; //Pending or looping
-let _measureExecuting = false; //Looping
+let _postPaintExecuting = false; //Looping;
+let _measureRequested = false; //Pending or looping;
+let _measureExecuting = false; //Looping;
 let _concurrentRequested = false; //Pending message or looping via message loop;
 
 let _rafRafId: number | undefined = undefined; //Animation frame scheduler raf id.
@@ -62,6 +62,7 @@ let _rafRunning = false;
 const _asyncTaskQueue: _TaskQueue = { head: null, tail: null };
 const _asapTaskQueue: _TaskQueue = { head: null, tail: null };
 const _concurrentTaskQueue: _TaskQueue = { head: null, tail: null };
+const _immediateTaskQueue: _TaskQueue = { head: null, tail: null };
 
 let _currentQueue: _TaskQueue | null = null;
 
@@ -97,12 +98,15 @@ let _postMessage: () => void = null!;
 // Emulating experimental setImmediate feature.
 // See 'https://developer.mozilla.org/en-US/docs/Web/API/Window/setImmediate'.
 if (!__IS_SERVER__) {
-    function flushConcurrent(): void {
+    function flushImmediateAndConcurrent(): void {
+        let yielded = false;
         try {
-            _doMWork(_getTime(), _concurrentTaskQueue)
+            yielded = _doMWork(_getTime())
         } finally {
-            if (_concurrentTaskQueue.head) {
+            if (yielded) {
                 _postMessage();
+            } else if (_immediateTaskQueue.head || _concurrentTaskQueue.head) {
+                flushImmediateAndConcurrent();
             } else {
                 _concurrentRequested = false;
             }
@@ -114,7 +118,7 @@ if (!__IS_SERVER__) {
         // typically with jsdom. In this case, setImmediate() is an ideal fallback,
         // as it integrates well with fake timers.
 
-        _postMessage = () => setImmediate(flushConcurrent);
+        _postMessage = () => setImmediate(flushImmediateAndConcurrent);
 
     } else {
 
@@ -128,7 +132,7 @@ if (!__IS_SERVER__) {
         if (typeof port1.unref === 'function') { port1.unref(); }
         if (typeof port2.unref === 'function') { port2.unref(); }
     
-        port1.onmessage = flushConcurrent
+        port1.onmessage = flushImmediateAndConcurrent
         _postMessage = port2.postMessage.bind(messageChannel.port2, null);
 
     }
@@ -405,6 +409,16 @@ export function _scheduleMeasureTask(task: _Task): void {
  * Implemented with coalescing.
  * @internal
  */
+export function _scheduleImmediateTask(task: _Task): void {
+    if (!_tryEnqueue(_immediateTaskQueue, task) || _concurrentRequested) { return; }
+    _concurrentRequested = true;
+    _postMessage();
+}
+
+/**
+ * Implemented with coalescing.
+ * @internal
+ */
 export function _scheduleConcurrentTask(task: _Task): void {
     if (_tryEnqueue(_concurrentTaskQueue, task)) {
         task.deadline = _getTime() + _taskTimeout;
@@ -445,8 +459,9 @@ export function _cancelTask(task: _Task, runCleanup?: boolean): void {
     }
 }
 
-function _doMWork(startTime: number, queue: _TaskQueue): void {
-    let task = _dequeue(queue);
+function _doMWork(startTime: number): boolean {
+    let task = _dequeue(_immediateTaskQueue) || _dequeue(_concurrentTaskQueue);
+    let yielded = false;
     while (task) {
         const owner = task.owner
         const cleanup = task.cleanup;
@@ -456,10 +471,15 @@ function _doMWork(startTime: number, queue: _TaskQueue): void {
         } finally {
             const c = runWithOwner(owner, callback);
             task.cleanup = typeof c === 'function' ? c : null;
+            if (_shouldYield(_getTime(), startTime, task.deadline)) {
+                task = null;
+                yielded = _concurrentTaskQueue.head !== null;
+            } else {
+                task = _dequeue(_immediateTaskQueue) || _dequeue(_concurrentTaskQueue);
+            }
         }
-        if (_shouldYield(_getTime(), startTime, task.deadline)) { return; }
-        task = _dequeue(queue);
     }
+    return yielded;
 }
 
 /** @internal */

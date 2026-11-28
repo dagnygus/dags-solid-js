@@ -1,6 +1,6 @@
 import { page } from "vitest/browser";
 import { useVirtualScroll, UseVirtualScrollOptions, VirtualFor, VirtualScrollAttachOptions, VirtualScrollOrientation, VirtualScrollStrategy, VirtualScrollViewport } from "./virtual-scroll";
-import { Accessor, createRoot, createSignal, JSX, Setter, sharedConfig, createEffect } from "solid-js";
+import { Accessor, createRoot, createSignal, JSX, Setter, sharedConfig, createEffect, onMount } from "solid-js";
 import { createStore, produce, unwrap } from "solid-js/store";
 import { MountableElement, render as solidRender } from "solid-js/web"
 
@@ -102,6 +102,10 @@ class TestVirtualScrollStrategy implements VirtualScrollStrategy {
 
     onDomContentChanged(): void {
         this._onDomContentChanged?.();
+    }
+
+    onDomContentResized(): void {
+        
     }
 
 }
@@ -269,6 +273,7 @@ describe('useVirtualScroll()', () => {
                 detach() {},
                 onDataLengthChanged() {},
                 onDomContentChanged() {},
+                onDomContentResized() {},
             }
 
             if (deletedKey) {
@@ -285,6 +290,7 @@ describe('useVirtualScroll()', () => {
         expect(() => inRoot(() => useVirtualScroll(getOptions('detach')))).toThrow(errorMessage);
         expect(() => inRoot(() => useVirtualScroll(getOptions('onDataLengthChanged')))).toThrow(errorMessage);
         expect(() => inRoot(() => useVirtualScroll(getOptions('onDomContentChanged')))).toThrow(errorMessage);
+        expect(() => inRoot(() => useVirtualScroll(getOptions('onDomContentResized')))).toThrow(errorMessage);
         expect(() => inRoot(() => useVirtualScroll(getOptions('startIndex')))).toThrow(errorMessage);
         expect(() => inRoot(() => useVirtualScroll(getOptions('renderCount')))).toThrow(errorMessage);
         expect(() => inRoot(() => useVirtualScroll(getOptions('renderOffset')))).toThrow(errorMessage);
@@ -539,6 +545,185 @@ describe('useVirtualScroll()', () => {
         await Awaiter.afterAnimationFrame();
 
         expect(spy).toHaveBeenCalledTimes(1);
+    });
+
+    it('Should call onDomContentChanged when a child element changes its style or class attribute.', async () => {
+        const strategy = new TestVirtualScrollStrategy();
+        const spy = vi.spyOn(strategy, 'onDomContentChanged');
+        strategy.setRenderCount(2);
+
+        let childEl!: HTMLDivElement;
+
+        inRoot(() => {
+            const vs = useVirtualScroll({
+                data: ['a', 'b'],
+                strategy,
+            });
+
+            const container = document.body.appendChild(document.createElement('div'));
+            vs.containerRef(container);
+
+            onMount(() => {
+                childEl = container.appendChild(document.createElement('div'));
+            });
+        });
+
+        await Awaiter.afterAnimationFrame();
+        spy.mockClear();
+
+        // 1. Change inline style (e.g., marginTop) on child -> should trigger onDomContentChanged
+        childEl.style.marginTop = '16px';
+        await Awaiter.afterAnimationFrame();
+        expect(spy).toHaveBeenCalledTimes(1);
+
+        // 2. Change class attribute on child -> should trigger onDomContentChanged
+        childEl.className = 'active-item';
+        await Awaiter.afterAnimationFrame();
+        expect(spy).toHaveBeenCalledTimes(2);
+    });
+
+    it('Should call onDomContentResized when a child element changes size.', async () => {
+        const strategy = new TestVirtualScrollStrategy();
+        const resizeSpy = vi.spyOn(strategy, 'onDomContentResized');
+        strategy.setRenderCount(1);
+
+        let childEl!: HTMLDivElement;
+
+        inRoot(() => {
+            const vs = useVirtualScroll({
+                data: ['a'],
+                strategy,
+            });
+
+            const container = document.body.appendChild(document.createElement('div'));
+            vs.containerRef(container);
+
+            onMount(() => {
+                childEl = container.appendChild(document.createElement('div'));
+                childEl.style.width = '50px';
+                childEl.style.height = '50px';
+            });
+        });
+
+        // Wait for initial ResizeObserver observation to settle
+        await Awaiter.afterAnimationFrame();
+        resizeSpy.mockClear();
+
+        // Change child size -> should trigger onDomContentResized
+        childEl.style.height = '100px';
+        await Awaiter.afterAnimationFrame();
+
+        expect(resizeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('Should re-attach childrenObserver to remaining children when a child is removed.', async () => {
+        const strategy = new TestVirtualScrollStrategy();
+        const spy = vi.spyOn(strategy, 'onDomContentChanged');
+        strategy.setRenderCount(2);
+
+        let firstChild!: HTMLDivElement;
+        let secondChild!: HTMLDivElement;
+
+        inRoot(() => {
+            const vs = useVirtualScroll({
+                data: ['a', 'b'],
+                strategy,
+            });
+
+            const container = document.body.appendChild(document.createElement('div'));
+            vs.containerRef(container);
+
+            onMount(() => {
+                firstChild = container.appendChild(document.createElement('div'));
+                secondChild = container.appendChild(document.createElement('div'));
+            });
+        });
+
+        await Awaiter.afterAnimationFrame();
+
+        // Remove firstChild -> triggers disconnect() and re-observe on secondChild
+        firstChild.remove();
+        await Awaiter.afterAnimationFrame();
+        spy.mockClear();
+
+        // Mutating removed firstChild should NOT trigger onDomContentChanged
+        firstChild.style.marginBottom = '20px';
+        await Awaiter.afterAnimationFrame();
+        expect(spy).not.toHaveBeenCalled();
+
+        // Mutating remaining secondChild SHOULD trigger onDomContentChanged
+        secondChild.style.marginBottom = '20px';
+        await Awaiter.afterAnimationFrame();
+        expect(spy).toHaveBeenCalledTimes(1);
+    });
+
+    it('Should ignore style/class mutations on children excluded by elementFilter.', async () => {
+        const strategy = new TestVirtualScrollStrategy();
+        const spy = vi.spyOn(strategy, 'onDomContentChanged');
+        strategy.setRenderCount(1);
+
+        let ignoredEl!: HTMLDivElement;
+
+        inRoot(() => {
+            const vs = useVirtualScroll({
+                data: ['a'],
+                strategy,
+                elementFilter: (el) => !el.hasAttribute('data-ignored'),
+            });
+
+            const container = document.body.appendChild(document.createElement('div'));
+            vs.containerRef(container);
+
+            onMount(() => {
+                ignoredEl = container.appendChild(document.createElement('div'));
+                ignoredEl.setAttribute('data-ignored', 'true');
+            });
+        });
+
+        await Awaiter.afterAnimationFrame();
+        spy.mockClear();
+
+        ignoredEl.style.height = '500px';
+        ignoredEl.className = 'expander';
+        await Awaiter.afterAnimationFrame();
+
+        expect(spy).not.toHaveBeenCalled();
+    });
+
+    it('Should call onDomContentChanged on container gap or class change, but ignore container width/height changes.', async () => {
+        const strategy = new TestVirtualScrollStrategy();
+        const spy = vi.spyOn(strategy, 'onDomContentChanged');
+
+        let containerEl!: HTMLDivElement;
+
+        inRoot(() => {
+            const vs = useVirtualScroll({
+                data: ['a'],
+                strategy,
+            });
+
+            containerEl = document.body.appendChild(document.createElement('div'));
+            vs.containerRef(containerEl);
+        });
+
+        await Awaiter.afterAnimationFrame();
+        spy.mockClear();
+
+        // 1. Changing container width or height alone must NOT trigger onDomContentChanged
+        containerEl.style.height = '1200px';
+        containerEl.style.width = '800px';
+        await Awaiter.afterAnimationFrame();
+        expect(spy).not.toHaveBeenCalled();
+
+        // 2. Changing container gap / rowGap / columnGap MUST trigger onDomContentChanged
+        containerEl.style.rowGap = '12px';
+        await Awaiter.afterAnimationFrame();
+        expect(spy).toHaveBeenCalledTimes(1);
+
+        // 3. Changing container class MUST trigger onDomContentChanged
+        containerEl.className = 'grid-layout';
+        await Awaiter.afterAnimationFrame();
+        expect(spy).toHaveBeenCalledTimes(2);
     });
 
     test('The strategy should be attached to the container element.', () => {
@@ -940,6 +1125,7 @@ describe('<VirtualFor>', () => {
                 detach() {},
                 onDataLengthChanged() {},
                 onDomContentChanged() {},
+                onDomContentResized() {},
             }
 
             if (deletedKey) {
@@ -968,6 +1154,7 @@ describe('<VirtualFor>', () => {
         expect(() => renderWithStrategy(getStrategy('detach'))).toThrow(errorMessage2);
         expect(() => renderWithStrategy(getStrategy('onDataLengthChanged'))).toThrow(errorMessage2);
         expect(() => renderWithStrategy(getStrategy('onDomContentChanged'))).toThrow(errorMessage2);
+        expect(() => renderWithStrategy(getStrategy('onDomContentResized'))).toThrow(errorMessage2);
 
         expect(() => renderWithStrategy(getStrategy())).not.toThrow();
     });

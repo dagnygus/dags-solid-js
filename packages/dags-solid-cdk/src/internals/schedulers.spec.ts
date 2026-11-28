@@ -1599,6 +1599,224 @@ describe('Schedulers.', () => {
         });
     });
 
+    describe('Immediate scheduler', () => {
+        const baseLogs = [ _EventLogs.PostMessage, _EventLogs.FireOnMessage ];
+
+        let scheduleImmediateTask: (task: _Task) => void;
+        let fireMessageEvent: () => void;
+
+        beforeEach(() => {
+            scheduleImmediateTask = m._scheduleImmediateTask;
+            fireMessageEvent = m.fireMessageEvent;
+        });
+
+        it('Should schedule task without any problem.', () => {
+            const task = createTaskObject(() => {logEvent('A')});
+            assertLogs([]);
+            scheduleImmediateTask(task);
+            assertLogs([ _EventLogs.PostMessage ]);
+            fireMessageEvent();
+            assertLogs([ _EventLogs.FireOnMessage, 'A' ])
+        });
+
+        
+        it('Should execute second task on the same message event even if the first one reach breakpoint.', () => {
+            const taskA = createTaskObject(() => {
+                logEvent('A');
+                advanceTime(16);
+            });
+            const taskB = createTaskObject(() => logEvent('B'));
+            scheduleImmediateTask(taskA);
+            scheduleImmediateTask(taskB);
+            assertLogs([ _EventLogs.PostMessage ]);
+            fireMessageEvent();
+            assertLogs([ _EventLogs.FireOnMessage, 'A', 'B' ]);
+        });
+
+        it('Should execute that task what was scheduled in previous executed task on the same message event, even if breakpoint has been reached', () => {
+            const taskA = createTaskObject(() => {
+                logEvent('A');
+                scheduleImmediateTask(taskB);
+                advanceTime(16);
+            });
+            const taskB = createTaskObject(() => logEvent('B'));
+            scheduleImmediateTask(taskA);
+            assertLogs([ _EventLogs.PostMessage ]);
+            fireMessageEvent();
+            assertLogs([ _EventLogs.FireOnMessage, 'A', 'B' ]);
+        });
+
+        it('Should run cleanup for once executed rescheduled task.', () => {
+            const task = createTaskObject(() => {
+                logEvent('A');
+                return () => logEvent('A_cleanup');
+            });
+            scheduleImmediateTask(task);
+            fireMessageEvent();
+            assertLogs([ ...baseLogs, 'A' ]);
+            scheduleImmediateTask(task);
+            fireMessageEvent();
+            assertLogs([ ...baseLogs, 'A_cleanup', 'A' ]);
+        });
+
+        it('Should run callback and cleanup within an owning context associated with the task.', () => {
+            const owner = createRoot(() => getOwner());
+            const task = createTaskObject(
+                () => {
+                    logEvent('B');
+                    expect(getOwner()).toBe(owner);
+                },
+                () => {
+                    logEvent('A');
+                    expect(getOwner()).toBe(owner);
+                },
+                owner
+            );
+            assertLogs([])
+            scheduleImmediateTask(task)
+            assertLogs([ _EventLogs.PostMessage ]);
+            fireMessageEvent();
+            assertLogs([ _EventLogs.FireOnMessage, 'A', 'B' ]);
+        });
+
+        it('Should schedule multiple tasks', () => {
+            const taskA = createTaskObject(() => logEvent('A'));
+            const taskB = createTaskObject(() => logEvent('B'));
+            scheduleImmediateTask(taskA);
+            scheduleImmediateTask(taskB);
+            fireMessageEvent();
+            assertLogs([ ...baseLogs, 'A', 'B' ]);
+        });
+
+        it('Should run cleanup for multiple once executed rescheduled tasks.', () => {
+            const taskA = createTaskObject(() => {
+                logEvent('A');
+                return () => logEvent('A_cleanup');
+            });
+            const taskB = createTaskObject(() => {
+                logEvent('B');
+                return () => logEvent('B_cleanup');
+            });
+            scheduleImmediateTask(taskA);
+            scheduleImmediateTask(taskB);
+            fireMessageEvent();
+            assertLogs([ ...baseLogs, 'A', 'B' ]);
+            scheduleImmediateTask(taskA);
+            scheduleImmediateTask(taskB);
+            fireMessageEvent();
+            assertLogs([ ...baseLogs, 'A_cleanup', 'A', 'B_cleanup', 'B' ]);
+        });
+
+        it('Should coalesce single task.', () => {
+            const task = createTaskObject(() => logEvent('A'));
+            scheduleImmediateTask(task);
+            assertLogs([ _EventLogs.PostMessage ]);
+            scheduleImmediateTask(task);
+            assertLogs([]);
+            fireMessageEvent();
+            assertLogs([ _EventLogs.FireOnMessage, 'A' ]);
+        });
+
+        it('Should not run canceled task.', () => {
+            const task = createTaskObject(() => logEvent('A'));
+            scheduleImmediateTask(task)
+            cancelTask(task);
+            fireMessageEvent();
+            assertLogs(baseLogs);
+        });
+
+        it('Should run previous canceled rescheduled task.', () => {
+            const task = createTaskObject(() => logEvent('A'));
+            scheduleImmediateTask(task)
+            cancelTask(task);
+            scheduleImmediateTask(task);
+            fireMessageEvent();
+            assertLogs([ ...baseLogs, 'A' ]);
+        });
+
+        it('Should run only not canceled tasks', () => {
+            const taskA = createTaskObject(() => logEvent('A'));
+            const taskB = createTaskObject(() => logEvent('B'));
+            const taskC = createTaskObject(() => logEvent('C'));
+            const scheduleAll = () => {
+                scheduleImmediateTask(taskA);
+                scheduleImmediateTask(taskB);
+                scheduleImmediateTask(taskC);
+            }
+
+            scheduleAll();
+            cancelTask(taskA);
+            fireMessageEvent();
+            assertLogs([ ...baseLogs, 'B', 'C' ]);
+
+            scheduleAll();
+            cancelTask(taskB);
+            fireMessageEvent();
+            assertLogs([ ...baseLogs, 'A', 'C' ]);
+
+            scheduleAll();
+            cancelTask(taskC);
+            fireMessageEvent();
+            assertLogs([ ...baseLogs, 'A', 'B' ]);
+        });
+
+        it('Should reschedule task during its own execution.', () => {
+            let rescheduled = false;
+            const taskA = createTaskObject(() => {
+                logEvent('A');
+                if (rescheduled) { return; }
+                rescheduled = true;
+                scheduleImmediateTask(taskA);
+            });
+            const taskB = createTaskObject(() => logEvent('B'))
+            scheduleImmediateTask(taskA);
+            scheduleImmediateTask(taskB);
+            fireMessageEvent();
+            assertLogs([ ...baseLogs, 'A', 'B', 'A' ]);
+        });
+
+        it('Should run all task despise of error.', () => {
+            const error = new Error();
+            const taskA = createTaskObject(() => {
+                logEvent('A');
+                throw error;
+            });
+            const taskB = createTaskObject(() => logEvent('B'));
+            scheduleImmediateTask(taskA);
+            scheduleImmediateTask(taskB);
+            expect(() => fireMessageEvent()).toThrow(error);
+            // fireMessageEvent();
+            // expect(() => fireMessageEvent()).toThrow(error);
+            assertLogs([ ...baseLogs, 'A', 'B' ]);
+        });
+
+        it('Should coalesce an already scheduled task during current task execution', () => {
+            const taskA = createTaskObject(() => {
+                logEvent('A');
+                scheduleImmediateTask(taskB);
+            });
+            const taskB = createTaskObject(() => logEvent('B'));
+            scheduleImmediateTask(taskA);
+            scheduleImmediateTask(taskB);
+            fireMessageEvent();
+            assertLogs([ ...baseLogs, 'A', 'B' ]);
+        });
+
+        it('Should coalesce an already scheduled task during current task execution, despite of error', () => {
+            const error = new Error();
+            const taskA = createTaskObject(() => {
+                logEvent('A');
+                scheduleImmediateTask(taskB);
+                throw error
+            });
+            const taskB = createTaskObject(() => logEvent('B'));
+            scheduleImmediateTask(taskA);
+            scheduleImmediateTask(taskB);
+            expect(() => fireMessageEvent()).toThrow(error);
+            assertLogs([ ...baseLogs, 'A', 'B' ]);
+        });
+    })
+
     describe('Concurrent scheduler.', () => {
 
         const baseLogs = [ _EventLogs.PostMessage, _EventLogs.FireOnMessage ];
@@ -1816,9 +2034,9 @@ describe('Schedulers.', () => {
             scheduleConcurrentTask(taskA);
             scheduleConcurrentTask(taskB);
             expect(() => fireMessageEvent()).toThrow(error);
-            fireMessageEvent();
+            // fireMessageEvent();
             // expect(() => fireMessageEvent()).toThrow(error);
-            assertLogs([ ...baseLogs, 'A', ...baseLogs, 'B' ]);
+            assertLogs([ ...baseLogs, 'A', 'B' ]);
         });
 
         it('Should coalesce an already scheduled task during current task execution', () => {
@@ -1844,8 +2062,7 @@ describe('Schedulers.', () => {
             scheduleConcurrentTask(taskA);
             scheduleConcurrentTask(taskB);
             expect(() => fireMessageEvent()).toThrow(error);
-            fireMessageEvent()
-            assertLogs([ ...baseLogs, 'A', ...baseLogs, 'B' ]);
+            assertLogs([ ...baseLogs, 'A', 'B' ]);
         });
 
     });
