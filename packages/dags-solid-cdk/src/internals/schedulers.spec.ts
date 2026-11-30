@@ -1619,6 +1619,39 @@ describe('Schedulers.', () => {
             assertLogs([ _EventLogs.FireOnMessage, 'A' ])
         });
 
+        it('Should update signals in a single batch.', () => {
+            const [source1, setSource1] = createSignal(false);
+            const [source2, setSource2] = createSignal(false);
+            const [source3, setSource3] = createSignal(false);
+            const [source4, setSource4] = createSignal(false);
+            const task1 = createTaskObject(
+                () => { setSource1(true); },
+                () => { setSource2(true); }
+            );
+            const task2 = createTaskObject(
+                () => { setSource3(true); },
+                () => { setSource4(true); }
+            );
+            let init = false;
+            createComputed(() => {
+                source1();
+                source2();
+                source3();
+                source4();
+                if (init) {
+                    logEvent('A')
+                } else {
+                    init = true;
+                }
+            });
+
+            scheduleImmediateTask(task1);
+            scheduleImmediateTask(task2);
+            assertLogs([ _EventLogs.PostMessage ]);
+            fireMessageEvent();
+            assertLogs([ _EventLogs.FireOnMessage, 'A' ]);
+        });
+
         
         it('Should execute second task on the same message event even if the first one reach breakpoint.', () => {
             const taskA = createTaskObject(() => {
@@ -1836,6 +1869,39 @@ describe('Schedulers.', () => {
             assertLogs([ _EventLogs.PostMessage ]);
             fireMessageEvent();
             assertLogs([ _EventLogs.FireOnMessage, 'A' ])
+        });
+
+        it('Should update signals in a single batch.', () => {
+            const [source1, setSource1] = createSignal(false);
+            const [source2, setSource2] = createSignal(false);
+            const [source3, setSource3] = createSignal(false);
+            const [source4, setSource4] = createSignal(false);
+            const task1 = createTaskObject(
+                () => { setSource1(true); },
+                () => { setSource2(true); }
+            );
+            const task2 = createTaskObject(
+                () => { setSource3(true); },
+                () => { setSource4(true); }
+            );
+            let init = false;
+            createComputed(() => {
+                source1();
+                source2();
+                source3();
+                source4();
+                if (init) {
+                    logEvent('A')
+                } else {
+                    init = true;
+                }
+            });
+
+            scheduleConcurrentTask(task1);
+            scheduleConcurrentTask(task2);
+            assertLogs([ _EventLogs.PostMessage ]);
+            fireMessageEvent();
+            assertLogs([ _EventLogs.FireOnMessage, 'A' ]);
         });
 
         

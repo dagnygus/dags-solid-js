@@ -2,7 +2,7 @@ import { createRoot, JSX, createEffect, createSignal, For, onMount } from "solid
 import { MountableElement, render as solidRender } from "solid-js/web";
 import { page } from "vitest/browser";
 import { _EstimatedRecordSizeStrategy, _noopVirtualScrollStrategy, estimatedItemSizeStrategy, estimatedRecordSizeStrategy } from "./strategies";
-import { useVirtualScroll, VirtualFor, VirtualForProps, VirtualScrollOrientation, VirtualScrollViewport } from "../virtual-scroll";
+import { useVirtualScroll, VirtualFor, VirtualForProps, VirtualScrollOrientation, VirtualScrollViewport, VirtualScrollViewportController } from "../virtual-scroll";
 import { getBttScrollAxisType, getRtlScrollAxisType } from "../../platform/platform";
 
 const disposeBag: (() => void)[] = [];
@@ -205,6 +205,7 @@ function TestVirtualFor<T extends readonly any[], U extends JSX.Element, V exten
         } else {
             container.style.display = 'flex';
             container.style.flexShrink = '0'
+            container.style.contain = 'content';
             expander.style.flexShrink = '0';
             if (orientation === 'verticalTtb') {
                 container.style.flexDirection = 'column';
@@ -350,6 +351,24 @@ describe('estimatedItemSizeStrategy()', () => {
         expect(() => estimatedItemSizeStrategy(50, 100)).not.toThrow(errorMessage);
     });
 
+    it('Should throw an error if the third argument is not an optional boolean.', () => {
+        const errorMessage = 'estimatedItemSizeStrategy(): Invalid third argument! Expected a boolean or nothing.';
+
+        expect(() => estimatedItemSizeStrategy(50, 100, 0 as any)).toThrow(errorMessage);
+        expect(() => estimatedItemSizeStrategy(50, 100, 1 as any)).toThrow(errorMessage);
+        expect(() => estimatedItemSizeStrategy(50, 100, '' as any)).toThrow(errorMessage);
+        expect(() => estimatedItemSizeStrategy(50, 100, 'A' as any)).toThrow(errorMessage);
+        expect(() => estimatedItemSizeStrategy(50, 100, Symbol() as any)).toThrow(errorMessage);
+        expect(() => estimatedItemSizeStrategy(50, 100, {} as any)).toThrow(errorMessage);
+        expect(() => estimatedItemSizeStrategy(50, 100, [] as any)).toThrow(errorMessage);
+        expect(() => estimatedItemSizeStrategy(50, 100, (() => {}) as any)).toThrow(errorMessage);
+
+        expect(() => estimatedItemSizeStrategy(50, 100, null as any)).not.toThrow();
+        expect(() => estimatedItemSizeStrategy(50, 100, undefined)).not.toThrow();
+        expect(() => estimatedItemSizeStrategy(50, 100, true)).not.toThrow();
+        expect(() => estimatedItemSizeStrategy(50, 100, false)).not.toThrow();
+    })
+
     it('Should throw an error if the second argument is NaN.', () => {
         const errorMessage = 'estimatedItemSizeStrategy(): Invalid second argument! NaN is not supported.';
 
@@ -493,6 +512,28 @@ describe('estimatedRecordSizeStrategy()', () => {
         expect(() => estimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: Infinity })).toThrow(errorMessage);
         expect(() => estimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: -Infinity })).toThrow(errorMessage);
     });
+
+    it('Should throw an error if the \'includeEndOffset\' property is not an optional boolean.', () => {
+        const errorMessage = 'estimatedRecordSizeStrategy({ includeEndOffset }): Invalid argument! Expected the \'includeEndOffset\' property to be a boolean or nothing.';
+
+        function getOptions(includeEndOffset: any): any {
+            return { estimatedSize: 50, bufferPx: 100, recordLength: 1, includeEndOffset };
+        }
+
+        expect(() => estimatedRecordSizeStrategy(getOptions(0))).toThrow(errorMessage);
+        expect(() => estimatedRecordSizeStrategy(getOptions(1))).toThrow(errorMessage);
+        expect(() => estimatedRecordSizeStrategy(getOptions(''))).toThrow(errorMessage);
+        expect(() => estimatedRecordSizeStrategy(getOptions('1'))).toThrow(errorMessage);
+        expect(() => estimatedRecordSizeStrategy(getOptions(Symbol()))).toThrow(errorMessage);
+        expect(() => estimatedRecordSizeStrategy(getOptions({}))).toThrow(errorMessage);
+        expect(() => estimatedRecordSizeStrategy(getOptions([]))).toThrow(errorMessage);
+        expect(() => estimatedRecordSizeStrategy(getOptions(() => {}))).toThrow(errorMessage);
+        
+        expect(() => estimatedRecordSizeStrategy(getOptions(undefined))).not.toThrow();
+        expect(() => estimatedRecordSizeStrategy(getOptions(null))).not.toThrow();
+        expect(() => estimatedRecordSizeStrategy(getOptions(true))).not.toThrow();
+        expect(() => estimatedRecordSizeStrategy(getOptions(false))).not.toThrow();
+    });
 });
 
 describe('_EstimatedRecordSizeStrategy', () => {
@@ -546,6 +587,78 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // 10 elements * 20px (instead 5.9px) = 200px
         expect(strategy.contentSize).toBe(200);
         expect(strategy.renderCount).toBe(10);
+    });
+
+    it('Should validate arguments passed to attach() and throw descriptive errors in dev mode.', () => {
+        const createStrategy = () =>
+            new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const validContainer = document.createElement('div');
+        const validOptions = {
+            viewport: window,
+            container: validContainer,
+            orientation: 'verticalTtb' as const,
+            dataLength: 10,
+        };
+
+        // 1. options must be a non-array object
+        expect(() => createStrategy().attach(null as any)).toThrow(
+            'VirtualScrollStrategy.attach(): Invalid argument! Expected an non array object.'
+        );
+        expect(() => createStrategy().attach([] as any)).toThrow(
+            'VirtualScrollStrategy.attach(): Invalid argument! Expected an non array object.'
+        );
+
+        // 2. viewport must be Window or Element
+        expect(() => createStrategy().attach({ ...validOptions, viewport: {} as any })).toThrow(
+            'VirtualScrollStrategy.attach({ viewport }): Invalid argument! Expected the \'viewport\' property to be a window or an instance of Element.'
+        );
+
+        // 3. container must be an Element
+        expect(() => createStrategy().attach({ ...validOptions, container: null as any })).toThrow(
+            'VirtualScrollStrategy.attach({ container }): Invalid argument! Expected the \'container\' property an instance of Element.'
+        );
+
+        // 4. container must not be document.body or document.documentElement
+        const bodyOrHtmlError =
+            'VirtualScrollStrategy.attach({ container }): Using document.body or document.documentElement as the virtual scroll container is not supported. ' +
+            'Wrap the virtualized items in a dedicated container element (e.g., <div> or <ul>).';
+
+        expect(() => createStrategy().attach({ ...validOptions, container: document.body })).toThrow(
+            bodyOrHtmlError
+        );
+        expect(() => createStrategy().attach({ ...validOptions, container: document.documentElement })).toThrow(
+            bodyOrHtmlError
+        );
+
+        // 5. orientation must be one of the 4 valid values
+        expect(() => createStrategy().attach({ ...validOptions, orientation: 'diagonal' as any })).toThrow(
+            'VirtualScrollStrategy.attach({ orientation }): Invalid argument! Expected the \'orientation\' property ' +
+            'to be one of the following values: \'verticalTtb\', \'verticalBtt\', \'horizontalLtr\', \'horizontalRtl\'.'
+        );
+
+        // 6. dataLength must be a finite number (not NaN, not Infinity)
+        expect(() => createStrategy().attach({ ...validOptions, dataLength: '10' as any })).toThrow(
+            'VirtualScrollStrategy.attach({ dataLength }): Invalid argument! Expected the \'dataLength\' property a number.'
+        );
+        expect(() => createStrategy().attach({ ...validOptions, dataLength: Number.NaN })).toThrow(
+            'VirtualScrollStrategy.attach({ dataLength }): Invalid argument! NaN is not supported.'
+        );
+        expect(() => createStrategy().attach({ ...validOptions, dataLength: Number.POSITIVE_INFINITY })).toThrow(
+            'VirtualScrollStrategy.attach({ dataLength }): Invalid argument! Infinite numbers are not supported.'
+        );
+
+        // 7. elementFilter must be a function or undefined
+        expect(() => createStrategy().attach({ ...validOptions, elementFilter: 123 as any })).toThrow(
+            'VirtualScrollStrategy.attach({ elementFilter }): Invalid argument! Expected the \'elementFilter\' property to be a function or nothing'
+        );
+
+        // 8. Cannot attach the same strategy twice
+        const attachedStrategy = createStrategy();
+        attachedStrategy.attach(validOptions);
+        expect(() => attachedStrategy.attach(validOptions)).toThrow(
+            'VirtualScrollStrategy.attach(): The strategy can only by attached once!'
+        );
+        attachedStrategy.detach();
     });
 
     it('Should throw an error in dev mode when rendered DOM element count does not match expected renderCount.', async () => {
@@ -732,6 +845,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         strategy.onDomContentChanged();
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         // Total sum: +30 - 20 = +10px -> contentSize = 110px
         expect(strategy.contentSize).toBe(110);
@@ -905,6 +1019,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         expect(spy).toHaveBeenCalledTimes(1);
         
@@ -917,6 +1032,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Scroll down to 500px -> new slice covers indices 7..16 (indices 9, 12, 15 are 80px -> another 3 * +30px = +90px)
         scrollElementTo(viewportEl, 'verticalTtb', 500);
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(6);
@@ -956,6 +1072,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // Scroll upward to 500px -> new slice covers indices 6..15 (indices 9, 12, 15 are 80px -> another 3 * +30px = +90px)
         scrollElementTo(viewportEl, 'verticalBtt', 500);
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(6);
         expect(strategy.contentSize).toBe(1680);
@@ -982,6 +1099,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         // Initially 8 items (0..7) are rendered: indices 0, 3, 6 are 80px (3 * +30px = +90px)
         // Initial estimated contentSize was 30 * 50 = 1500px -> measured becomes 1590px
@@ -991,6 +1109,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Scroll right to 500px -> new slice covers indices 6..15 (indices 9, 12, 15 are 80px -> another 3 * +30px = +90px)
         scrollElementTo(viewportEl, 'horizontalLtr', 500);
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(6);
@@ -1249,6 +1368,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         // All 10 items fit in viewport (400px + 100px = 500px > 250px)
         // Measured contentSize = 90 + 50 + 40 + 70 = 250px
@@ -1288,6 +1408,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
             document.body.appendChild(document.createElement('div'))
         );
 
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         // Initially: viewport (300) + buffer (100) = 400px -> 8 records * 3 = 24 items
@@ -1812,6 +1933,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         setItems([0, 1, 2, 3]);
         await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(0);
         expect(strategy.renderCount).toBe(4);
@@ -1949,6 +2071,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // 2. Scroll backward to 1000px -> item 9 (at 900px < 1000px) is measured at 160px (+60px) -> anchored to 1060px
         scrollWindowTo('verticalTtb', 1000);
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         expect(getWindowScrollOffset('verticalTtb')).toBe(1060);
         expect(strategy.contentSize).toBe(4060);
@@ -1976,6 +2099,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // 2. Scroll backward to 1600px -> item 15 (at 1500px < 1600px) is measured at 160px (+60px) -> anchored to 1660px
         scrollWindowTo('horizontalLtr', 1600);
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(getWindowScrollOffset('horizontalLtr')).toBe(1660);
@@ -2018,6 +2142,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // 2. Scroll backward to 1600px -> item 15 (at 1500px < 1600px) is measured at 160px (+60px) -> anchored to 1660px
         scrollWindowTo('horizontalRtl', 1600);
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(getWindowScrollOffset('horizontalRtl')).toBe(1660);
@@ -2293,6 +2418,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // Expand cross-axis width from 200px to 400px -> items become 200px tall (+100px each)
         viewportEl.style.width = '400px';
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         // 4 rendered items grew from 100px to 200px (+400px total) -> contentSize = 2400px
         expect(strategy.contentSize).toBe(2400);
@@ -2329,6 +2455,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Expand cross-axis width from 200px to 400px -> items become 200px tall (+100px each)
         viewportEl.style.width = '400px';
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         // 4 rendered items grew from 100px to 200px (+400px total) -> contentSize = 2400px
@@ -2375,6 +2502,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Expand container cross-axis height from 200px to 400px -> items become 200px wide (+100px each)
         containerEl.style.height = '400px';
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         // 4 rendered items grew from 100px to 200px (+400px total) -> contentSize = 2400px
@@ -2426,6 +2554,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // Expand container cross-axis height from 200px to 400px -> items become 200px wide (+100px each)
         containerEl.style.height = '400px';
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         // 4 rendered items grew from 100px to 200px (+400px total) -> contentSize = 2400px
         expect(strategy.contentSize).toBe(2400);
@@ -2463,6 +2592,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // Expand viewport width (cross-axis) from 200px to 400px -> items become 200px tall (+100px each)
         viewportEl.style.width = '400px';
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         // 4 rendered items grew from 100px to 200px (+400px total) -> contentSize = 2400px
         expect(strategy.contentSize).toBe(2400);
@@ -2497,6 +2627,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Expand viewport height (cross-axis) from 200px to 400px -> items become 200px wide (+100px each)
         viewportEl.style.height = '400px';
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         // 4 rendered items grew from 100px to 200px (+400px total) -> contentSize = 2400px
@@ -2535,6 +2666,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // Expand viewport height (cross-axis) from 200px to 400px -> items become 200px wide (+100px each)
         viewportEl.style.height = '400px';
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         // 4 rendered items grew from 100px to 200px (+400px total) -> contentSize = 2400px
         expect(strategy.contentSize).toBe(2400);
@@ -2569,6 +2701,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
             // Expand window width (cross-axis) from 400px to 800px -> items become 200px tall (+100px each)
             await page.viewport(800, 720);
+            await Awaiter.afterAnimationFrame();
             await Awaiter.afterAnimationFrame();
 
             // 9 rendered items grew from 100px to 200px (+900px total) -> contentSize = 2900px
@@ -2617,6 +2750,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
             // Expand window height (cross-axis) from 200px to 400px -> items become 200px wide (+100px each)
             await page.viewport(1280, 400);
+            await Awaiter.afterAnimationFrame();
             await Awaiter.afterAnimationFrame();
 
             // 14 rendered items grew from 100px to 200px (+1400px total) -> contentSize = 4400px
@@ -2670,6 +2804,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
             // Expand window height (cross-axis) from 200px to 400px -> items become 200px wide (+100px each)
             await page.viewport(1280, 400);
+            await Awaiter.afterAnimationFrame();
             await Awaiter.afterAnimationFrame();
 
             // 14 rendered items grew from 100px to 200px (+1400px total) -> contentSize = 4400px
@@ -2739,6 +2874,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // Expand host width to 400px -> items become 200px tall (+100px each for 9 rendered items = +900px)
         host.style.width = '400px';
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         expect(strategy.contentSize).toBe(2900);
     });
@@ -2777,6 +2913,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Expand host height to 400px -> items become 200px wide (+100px each for 14 rendered items = +1400px)
         host.style.height = '400px';
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.contentSize).toBe(4400);
@@ -2821,6 +2958,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Expand host height to 400px -> items become 200px wide (+100px each for 14 rendered items = +1400px)
         host.style.height = '400px';
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.contentSize).toBe(4400);
@@ -3152,6 +3290,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         // 300px viewport + 100px buffer = 400px -> 8 records (50px each), total contentSize = 20 * 50px = 1000px
         expect(strategy.startIndex).toBe(0);
@@ -3161,6 +3300,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Scroll to 500px -> offsetStart = 400px -> record 8 (renderOffset = 400px)
         scrollElementTo(viewportEl, 'verticalTtb', 500);
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(8);
@@ -3189,6 +3329,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(0);
         expect(strategy.renderCount).toBe(9);
@@ -3196,6 +3337,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         expect(strategy.contentSize).toBe(995);
 
         scrollElementTo(viewportEl, 'horizontalLtr', 500);
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(8);
@@ -3235,6 +3377,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         scrollElementTo(viewportEl, 'horizontalRtl', 500);
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(8);
         expect(strategy.renderOffset).toBe(395);
@@ -3260,8 +3403,12 @@ describe('_EstimatedRecordSizeStrategy', () => {
             document.body.appendChild(document.createElement('div'))
         );
 
+        
+
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
         scrollElementTo(viewportEl, 'verticalBtt', 0);
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(0);
@@ -3270,6 +3417,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         expect(strategy.contentSize).toBe(995);
 
         scrollElementTo(viewportEl, 'verticalBtt', 500);
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(8);
@@ -3300,6 +3448,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         // Record 0 = 50px + 30px top padding = 80px; records 1..9 = 9 * 50px = 450px -> total 530px
         expect(strategy.contentSize).toBe(530);
@@ -3320,6 +3469,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         // Record 0 = 45px, records 1..15 = 15 * 50px = 750px -> 795px < 820px (720 + 100) -> 17 records rendered (0..16), contentSize = 1995px
         expect(strategy.startIndex).toBe(0);
@@ -3329,6 +3479,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Scroll window down by 1000px -> offsetStart = 900px -> record 18 (45 + 17 * 50 = 895px < 900px < 945px)
         scrollWindowTo('verticalTtb', 1000);
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(18);
@@ -3351,6 +3502,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         // Record 0 = 45px, records 1..26 = 26 * 50px = 1300px -> 1345px < 1380px (1280 + 100) -> 28 records rendered (0..27), contentSize = 1995px
         expect(strategy.startIndex).toBe(0);
@@ -3360,6 +3512,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
 
         // Scroll window right by 1000px -> offsetStart = 900px -> record 18 (45 + 17 * 50 = 895px < 900px < 945px)
         scrollWindowTo('horizontalLtr', 1000);
+        await Awaiter.afterAnimationFrame();
         await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(18);
@@ -3407,6 +3560,7 @@ describe('_EstimatedRecordSizeStrategy', () => {
         // Scroll window left by 1000px -> offsetStart = 900px -> record 18 (45 + 17 * 50 = 895px < 900px < 945px)
         scrollWindowTo('horizontalRtl', 1000);
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         expect(strategy.startIndex).toBe(18);
         expect(strategy.renderOffset).toBe(895);
@@ -3433,8 +3587,3425 @@ describe('_EstimatedRecordSizeStrategy', () => {
         );
 
         await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
 
         // Record 0 = 50px + 30px top padding = 80px; records 1..9 = 9 * 50px = 450px -> total 530px
         expect(strategy.contentSize).toBe(530);
+    });
+
+    it('Should anchor scroll position when scrolling backwards into taller unmeasured items with vertical margins (Element viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ height: '300px', overflow: 'auto' }}
+                >
+                    <TestVirtualFor each={items} strategy={strategy} orientation="verticalTtb" childMargin="5px 0px">
+                        {(item) => (
+                            <div style={{ height: item === 9 ? '80px' : '40px' }}>
+                                {item}
+                            </div>
+                        )}
+                    </TestVirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.contentSize).toBe(995);
+
+        // Jump forward to 700px so records 8..11 remain unmeasured
+        scrollElementTo(viewportEl, 'verticalTtb', 700);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(12);
+        expect(strategy.contentSize).toBe(990);
+
+        // Scroll backwards to 500px -> record 9 (above scrollTop = 500px) renders at 90px (+40px),
+        // record 8 renders at 45px (-5px) above scrollTop, and record 12 regains +5px below scrollTop
+        scrollElementTo(viewportEl, 'verticalTtb', 500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.contentSize).toBe(1030);
+        // Scroll position anchored by anchorDelta (-5px + 40px = +35px) -> 500 + 35 = 535px
+        expect(viewportEl.scrollTop).toBe(535);
+    });
+
+    it('Should anchor scroll position when scrolling backwards into wider unmeasured items with horizontal margins (Element viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ width: '300px', height: '100px', overflow: 'auto' }}
+                >
+                    <TestVirtualFor each={items} strategy={strategy} orientation="horizontalLtr" childMargin="0px 5px">
+                        {(item) => (
+                            <div style={{ width: item === 9 ? '80px' : '40px', height: '100%' }}>
+                                {item}
+                            </div>
+                        )}
+                    </TestVirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.contentSize).toBe(995);
+
+        // Jump forward to 700px so records 8..11 remain unmeasured
+        scrollElementTo(viewportEl, 'horizontalLtr', 700);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(12);
+        expect(strategy.contentSize).toBe(990);
+
+        // Scroll backwards to 500px -> record 9 (before scrollLeft = 500px) renders at 90px (+40px),
+        // record 8 renders at 45px (-5px) before scrollLeft, and record 12 regains +5px after scrollLeft
+        scrollElementTo(viewportEl, 'horizontalLtr', 500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.contentSize).toBe(1030);
+        // Scroll position anchored by anchorDelta (-5px + 40px = +35px) -> 500 + 35 = 535px
+        expect(viewportEl.scrollLeft).toBe(535);
+    });
+    
+    it('Should anchor scroll position when scrolling backwards into wider unmeasured items with horizontal margins (Element viewport, horizontalRtl).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ width: '300px', height: '100px', overflow: 'auto', display: 'flex', 'flex-direction': 'row-reverse' }}
+                >
+                    <TestVirtualFor each={items} strategy={strategy} orientation="horizontalRtl" childMargin="0px 5px">
+                        {(item) => (
+                            <div style={{ width: item === 9 ? '80px' : '40px', height: '100%' }}>
+                                {item}
+                            </div>
+                        )}
+                    </TestVirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        scrollElementTo(viewportEl, 'horizontalRtl', 0);
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.contentSize).toBe(995);
+
+        // Jump forward to 700px so records 8..11 remain unmeasured
+        scrollElementTo(viewportEl, 'horizontalRtl', 700);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(12);
+        expect(strategy.contentSize).toBe(990);
+
+        // Scroll backwards to 500px -> record 9 (before scrollOffset = 500px) renders at 90px (+40px),
+        // record 8 renders at 45px (-5px) before scrollOffset, and record 12 regains +5px after scrollOffset
+        scrollElementTo(viewportEl, 'horizontalRtl', 500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.contentSize).toBe(1030);
+        // In flex-direction: row-reverse, scrollOffset = 535px corresponds to scrollLeft = -535px
+        expect(viewportEl.scrollLeft).toBe(-535);
+    });
+
+    it('Should anchor scroll position when scrolling backwards into taller unmeasured items with vertical margins (Element viewport, verticalBtt).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ height: '300px', overflow: 'auto', display: 'flex', 'flex-direction': 'column-reverse' }}
+                >
+                    <TestVirtualFor each={items} strategy={strategy} orientation="verticalBtt" childMargin="5px 0px">
+                        {(item) => (
+                            <div style={{ height: item === 9 ? '80px' : '40px' }}>
+                                {item}
+                            </div>
+                        )}
+                    </TestVirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        scrollElementTo(viewportEl, 'verticalBtt', 0);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.contentSize).toBe(995);
+
+        // Jump forward to 700px so records 8..11 remain unmeasured
+        scrollElementTo(viewportEl, 'verticalBtt', 700);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(12);
+        expect(strategy.contentSize).toBe(990);
+
+        // Scroll backwards to 500px -> record 9 (before scrollOffset = 500px) renders at 90px (+40px),
+        // record 8 renders at 45px (-5px) before scrollOffset, and record 12 regains +5px after scrollOffset
+        scrollElementTo(viewportEl, 'verticalBtt', 500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.contentSize).toBe(1030);
+        // In flex-direction: column-reverse, scrollOffset = 535px corresponds to scrollTop = -535px
+        expect(viewportEl.scrollTop).toBe(-535);
+    });
+
+    it('Should anchor scroll position when scrolling backwards into taller unmeasured items with vertical margins (Window viewport, verticalTtb).', async () => {
+        // Window viewport height is 720px (set in beforeAll)
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 40 }, (_, i) => i);
+
+        render(
+            () => (
+                <TestVirtualFor each={items} strategy={strategy} orientation="verticalTtb" childMargin="5px 0px">
+                    {(item) => (
+                        <div style={{ height: item === 19 ? '80px' : '40px' }}>
+                            {item}
+                        </div>
+                    )}
+                </TestVirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.contentSize).toBe(1995);
+
+        // Jump forward to 1200px so records 18..21 remain unmeasured
+        scrollWindowTo('verticalTtb', 1200);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(22);
+        expect(strategy.contentSize).toBe(1990);
+
+        // Scroll backwards to 1000px -> record 19 (above scrollY = 1000px) renders at 90px (+40px),
+        // record 18 renders at 45px (-5px) above scrollY, and record 22 regains +5px below scrollY
+        scrollWindowTo('verticalTtb', 1000);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(18);
+        expect(strategy.contentSize).toBe(2030);
+        // Window scrollY anchored by anchorDelta (-5px + 40px = +35px) -> 1000 + 35 = 1035px
+        expect(window.scrollY).toBe(1035);
+    });
+
+    it('Should anchor scroll position when scrolling backwards into wider unmeasured items with horizontal margins (Window viewport, horizontalLtr).', async () => {
+        // Window viewport width is 1280px (set in beforeAll)
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 60 }, (_, i) => i);
+
+        render(
+            () => (
+                <TestVirtualFor each={items} strategy={strategy} orientation="horizontalLtr" childMargin="0px 5px">
+                    {(item) => (
+                        <div style={{ width: item === 28 ? '80px' : '40px', height: '100px' }}>
+                            {item}
+                        </div>
+                    )}
+                </TestVirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.contentSize).toBe(2995);
+
+        // Jump forward to 1600px so records 28..29 remain unmeasured
+        scrollWindowTo('horizontalLtr', 1600);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(30);
+        expect(strategy.contentSize).toBe(2990);
+
+        // Scroll backwards to 1450px -> record 28 (before scrollX = 1450px) renders at 90px (+40px),
+        // record 27 renders at 45px (-5px) before scrollX, and record 30 regains +5px after scrollX
+        scrollWindowTo('horizontalLtr', 1450);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(27);
+        expect(strategy.contentSize).toBe(3030);
+        // Window scrollX anchored by anchorDelta (-5px + 40px = +35px) -> 1450 + 35 = 1485px
+        expect(window.scrollX).toBe(1485);
+    });
+
+    it('Should anchor scroll position when scrolling backwards into wider unmeasured items with horizontal margins (Window viewport, horizontalRtl).', async () => {
+        // Window viewport width is 1280px (set in beforeAll)
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 60 }, (_, i) => i);
+        document.documentElement.dir = 'rtl';
+
+        render(
+            () => (
+                <TestVirtualFor
+                    containerSetup={(container, expander) => {
+                        container.style.display = 'flex';
+                        container.style.flexDirection = 'row';
+                        container.style.flexShrink = '0';
+                        container.style.overflowX = 'hidden';
+                        expander.style.flexShrink = '0';
+                    }}
+                    each={items}
+                    strategy={strategy}
+                    orientation="horizontalRtl"
+                    childMargin="0px 5px"
+                >
+                    {(item) => (
+                        <div style={{ width: item === 28 ? '80px' : '40px', height: '100px' }}>
+                            {item}
+                        </div>
+                    )}
+                </TestVirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        scrollWindowTo('horizontalRtl', 0);
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.contentSize).toBe(2995);
+
+        // Jump forward to 1600px so records 28..29 remain unmeasured
+        scrollWindowTo('horizontalRtl', 1600);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(30);
+        expect(strategy.contentSize).toBe(2990);
+
+        // Scroll backwards to 1450px -> record 28 (before scrollOffset = 1450px) renders at 90px (+40px),
+        // record 27 renders at 45px (-5px) before scrollOffset, and record 30 regains +5px after scrollOffset
+        scrollWindowTo('horizontalRtl', 1450);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.startIndex).toBe(27);
+        expect(strategy.contentSize).toBe(3030);
+        // In dir="rtl", scrollOffset = 1485px corresponds to window.scrollX = -1485px
+        expect(window.scrollX).toBe(-1485);
+    });
+
+    it('Should measure records with end container padding, child margins, and includeEndOffset: true on scroll (Element viewport, verticalTtb, recordLength = 3).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({
+            estimatedSize: 50,
+            bufferPx: 100,
+            recordLength: 3,
+            includeEndOffset: true,
+        });
+        // 20 items -> 7 records * 50px = 350px initial contentSize
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ width: '320px', height: '150px', 'overflow-y': 'scroll' }}
+                >
+                    <TestVirtualFor
+                        each={items}
+                        strategy={strategy}
+                        orientation="verticalTtb"
+                        childMargin="5px 0px"
+                        containerPadding="0px 0px 10px 0px"
+                        containerSetup={(container, expander) => {
+                            container.style.display = 'grid';
+                            container.style.gridTemplateColumns = 'repeat(3, 100px)';
+                            container.style.gridAutoRows = 'max-content';
+                            container.style.alignItems = 'start';
+                            container.style.justifyItems = 'start';
+                            container.style.boxSizing = 'border-box';
+                            container.style.overflowY = 'hidden';
+                            expander.style.gridColumn = '1 / -1';
+                        }}
+                    >
+                        {(item) => (
+                            <div
+                                style={{
+                                    height: item === 1 ? '60px' : item === 18 ? '65px' : '40px',
+                                }}
+                            />
+                        )}
+                    </TestVirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // Record 0: 5px marginTop + 60px = 65px (+15px) -> 350 + 15 = 365px
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.contentSize).toBe(365);
+
+        // Scroll to the bottom so the last record (items 18 & 19) is rendered and measured
+        scrollElementTo(viewportEl, 'verticalTtb', 300);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // First rendered row after expander loses 5px prev marginBottom (-5px),
+        // Record 6: 5px prev marginBottom + 5px marginTop + 65px + 5px marginBottom + 10px paddingBottom = 90px (+40px) -> 365 - 5 + 40 = 400px
+        expect(strategy.contentSize).toBe(400);
+    });
+
+    it('Should measure records with end container padding, child margins, and includeEndOffset: true on scroll (Element viewport, verticalBtt, recordLength = 3).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({
+            estimatedSize: 50,
+            bufferPx: 100,
+            recordLength: 3,
+            includeEndOffset: true,
+        });
+        // 20 items -> 7 records * 50px = 350px initial contentSize
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{
+                        width: '320px',
+                        height: '150px',
+                        'overflow-y': 'scroll',
+                        display: 'flex',
+                        'flex-direction': 'column-reverse',
+                    }}
+                >
+                    <TestVirtualFor
+                        each={items}
+                        strategy={strategy}
+                        orientation="verticalBtt"
+                        childMargin="5px 0px"
+                        containerPadding="10px 0px 0px 0px"
+                        containerSetup={(container, expander) => {
+                            container.style.display = 'flex';
+                            container.style.flexDirection = 'row-reverse';
+                            container.style.flexWrap = 'wrap-reverse';
+                            container.style.alignItems = 'flex-end';
+                            container.style.alignContent = 'flex-start';
+                            container.style.width = '300px';
+                            container.style.boxSizing = 'border-box';
+                            container.style.flexShrink = '0';
+                            container.style.overflowY = 'hidden';
+                            expander.style.width = '100%';
+                            expander.style.flexShrink = '0';
+                        }}
+                    >
+                        {(item) => (
+                            <div
+                                style={{
+                                    width: '100px',
+                                    height: item === 1 ? '60px' : item === 18 ? '65px' : '40px',
+                                }}
+                            />
+                        )}
+                    </TestVirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // Record 0 (bottom): 5px marginBottom + 60px = 65px (+15px) -> 350 + 15 = 365px
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.contentSize).toBe(365);
+
+        // Scroll to the top end (offset 300px in verticalBtt) so the last record (items 18 & 19) is rendered and measured
+        scrollElementTo(viewportEl, 'verticalBtt', 300);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // First rendered row after expander loses 5px prev marginTop (-5px),
+        // Record 6 (top end): 5px prev marginTop + 5px marginBottom + 65px + 5px marginTop + 10px paddingTop = 90px (+40px) -> 365 - 5 + 40 = 400px
+        expect(strategy.contentSize).toBe(400);
+    });
+
+    it('Should measure records with end container padding, child margins, and includeEndOffset: true on scroll (Element viewport, horizontalLtr, recordLength = 3).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({
+            estimatedSize: 50,
+            bufferPx: 100,
+            recordLength: 3,
+            includeEndOffset: true,
+        });
+        // 20 items -> 7 records * 50px = 350px initial contentSize
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{
+                        width: '150px',
+                        height: '320px',
+                        'overflow-x': 'scroll',
+                    }}
+                >
+                    <TestVirtualFor
+                        each={items}
+                        strategy={strategy}
+                        orientation="horizontalLtr"
+                        childMargin="0px 5px"
+                        containerPadding="0px 10px 0px 0px"
+                        containerSetup={(container, expander) => {
+                            container.style.display = 'grid';
+                            container.style.gridAutoFlow = 'column';
+                            container.style.gridTemplateRows = 'repeat(3, 100px)';
+                            container.style.gridAutoColumns = 'max-content';
+                            container.style.alignItems = 'start';
+                            container.style.justifyItems = 'start';
+                            container.style.boxSizing = 'border-box';
+                            container.style.overflowX = 'hidden';
+                            expander.style.gridRow = '1 / -1';
+                        }}
+                    >
+                        {(item) => (
+                            <div
+                                style={{
+                                    width: item === 1 ? '60px' : item === 18 ? '65px' : '40px',
+                                }}
+                            />
+                        )}
+                    </TestVirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // Record 0 (left): 5px marginLeft + 60px = 65px (+15px) -> 350 + 15 = 365px
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.contentSize).toBe(365);
+
+        // Scroll to the right end (offset 300px in horizontalLtr) so the last record (items 18 & 19) is measured
+        scrollElementTo(viewportEl, 'horizontalLtr', 300);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // First column after expander loses 5px prev marginRight (-5px),
+        // Record 6 (right end): 5px prev marginRight + 5px marginLeft + 65px + 5px marginRight + 10px paddingRight = 90px (+40px) -> 365 - 5 + 40 = 400px
+        expect(strategy.contentSize).toBe(400);
+    });
+
+    it('Should measure records with end container padding, child margins, and includeEndOffset: true on scroll (Element viewport, horizontalRtl, recordLength = 3).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({
+            estimatedSize: 50,
+            bufferPx: 100,
+            recordLength: 3,
+            includeEndOffset: true,
+        });
+        // 20 items -> 7 records * 50px = 350px initial contentSize
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{
+                        width: '150px',
+                        height: '320px',
+                        'overflow-x': 'scroll',
+                        display: 'flex',
+                        'flex-direction': 'row-reverse',
+                    }}
+                >
+                    <TestVirtualFor
+                        each={items}
+                        strategy={strategy}
+                        orientation="horizontalRtl"
+                        childMargin="0px 5px"
+                        containerPadding="0px 0px 0px 10px"
+                        containerSetup={(container, expander) => {
+                            container.style.display = 'flex';
+                            container.style.flexDirection = 'column-reverse';
+                            container.style.flexWrap = 'wrap-reverse';
+                            container.style.alignItems = 'flex-end';
+                            container.style.alignContent = 'flex-start';
+                            container.style.height = '300px';
+                            container.style.boxSizing = 'border-box';
+                            container.style.flexShrink = '0';
+                            container.style.overflowX = 'hidden';
+                            expander.style.height = '100%';
+                            expander.style.flexShrink = '0';
+                        }}
+                    >
+                        {(item) => (
+                            <div
+                                style={{
+                                    height: '100px',
+                                    width: item === 1 ? '60px' : item === 18 ? '65px' : '40px',
+                                }}
+                            />
+                        )}
+                    </TestVirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // Record 0 (right): 5px marginRight + 60px = 65px (+15px) -> 350 + 15 = 365px
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.contentSize).toBe(365);
+
+        // Scroll to the left end (offset 300px in horizontalRtl) so the last record (items 18 & 19) is measured
+        scrollElementTo(viewportEl, 'horizontalRtl', 300);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // First column after expander loses 5px prev marginLeft (-5px),
+        // Record 6 (left end): 5px prev marginLeft + 5px marginRight + 65px + 5px marginLeft + 10px paddingLeft = 90px (+40px) -> 365 - 5 + 40 = 400px
+        expect(strategy.contentSize).toBe(400);
+    });
+
+    it('Should reactively update contentSize when includeEndOffset option changes dynamically.', async () => {
+        const [includeEnd, setIncludeEnd] = createSignal(false);
+        const items = Array.from({ length: 10 }, (_, i) => i);
+        let strategy!: _EstimatedRecordSizeStrategy;
+
+        render(
+            () => {
+                strategy = new _EstimatedRecordSizeStrategy({
+                    estimatedSize: 50,
+                    bufferPx: 100,
+                    recordLength: 3,
+                    get includeEndOffset() {
+                        return includeEnd();
+                    },
+                });
+
+                return (
+                    <VirtualScrollViewport style={{ width: '320px', height: '300px', 'overflow-y': 'scroll' }}>
+                        <TestVirtualFor
+                            each={items}
+                            strategy={strategy}
+                            orientation="verticalTtb"
+                            childMargin="5px 0px"
+                            containerPadding="0px 0px 10px 0px"
+                            containerSetup={(container, expander) => {
+                                container.style.display = 'grid';
+                                container.style.gridTemplateColumns = 'repeat(3, 100px)';
+                                container.style.gridAutoRows = 'max-content';
+                                container.style.alignItems = 'start';
+                                container.style.justifyItems = 'start';
+                                container.style.boxSizing = 'border-box';
+                                container.style.overflowY = 'hidden';
+                                expander.style.gridColumn = '1 / -1';
+                            }}
+                        >
+                            {(item) => (
+                                <div
+                                    style={{
+                                        height: item === 9 ? '65px' : '40px',
+                                    }}
+                                />
+                            )}
+                        </TestVirtualFor>
+                    </VirtualScrollViewport>
+                );
+            },
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // includeEndOffset = false: Row 0 (45px) + Rows 1..2 (100px) + Row 3 (75px) = 220px
+        expect(strategy.contentSize).toBe(220);
+
+        // Toggle includeEndOffset -> true (+5px child marginBottom + 10px container paddingBottom = +15px)
+        setIncludeEnd(true);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.contentSize).toBe(235);
+
+        // Toggle includeEndOffset -> false (-15px)
+        setIncludeEnd(false);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.contentSize).toBe(220);
+    });
+
+    it('Should measure records with end container padding, child margins, and includeEndOffset: true on scroll (Window viewport, verticalTtb, recordLength = 3).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({
+            estimatedSize: 50,
+            bufferPx: 100,
+            recordLength: 3,
+            includeEndOffset: true,
+        });
+
+        const recordCount = Math.ceil((window.innerHeight + 300) / 50);
+        const dataLength = recordCount * 3 - 1;
+        const baseSize = recordCount * 50;
+        const penultimateIndex = dataLength - 2;
+        const items = Array.from({ length: dataLength }, (_, i) => i);
+
+        window.scrollTo(0, 0);
+
+        render(
+            () => (
+                <TestVirtualFor
+                    each={items}
+                    strategy={strategy}
+                    orientation="verticalTtb"
+                    childMargin="5px 0px"
+                    containerPadding="0px 0px 10px 0px"
+                    containerSetup={(container, expander) => {
+                        container.style.display = 'grid';
+                        container.style.gridTemplateColumns = 'repeat(3, 100px)';
+                        container.style.gridAutoRows = 'max-content';
+                        container.style.alignItems = 'start';
+                        container.style.justifyItems = 'start';
+                        container.style.boxSizing = 'border-box';
+                        container.style.overflowY = 'hidden';
+                        expander.style.gridColumn = '1 / -1';
+                    }}
+                >
+                    {(item) => (
+                        <div
+                            style={{
+                                height: item === 1 ? '60px' : item === penultimateIndex ? '65px' : '40px',
+                            }}
+                        />
+                    )}
+                </TestVirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // Record 0: 5px marginTop + 60px = 65px (+15px) -> baseSize + 15
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.contentSize).toBe(baseSize + 15);
+
+        // Scroll Window to the bottom so the last record is rendered and measured
+        window.scrollTo(0, baseSize + 500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // First rendered row after expander loses 5px prev marginBottom (-5px),
+        // Last record: 5px prev marginBottom + 5px marginTop + 65px + 5px marginBottom + 10px paddingBottom = 90px (+40px) -> baseSize + 50
+        expect(strategy.contentSize).toBe(baseSize + 50);
+    });
+
+    it('Should measure records with end container padding, child margins, and includeEndOffset: true on scroll (Window viewport, horizontalLtr, recordLength = 3).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({
+            estimatedSize: 50,
+            bufferPx: 100,
+            recordLength: 3,
+            includeEndOffset: true,
+        });
+
+        const recordCount = Math.ceil((window.innerWidth + 300) / 50);
+        const dataLength = recordCount * 3 - 1;
+        const baseSize = recordCount * 50;
+        const penultimateIndex = dataLength - 2;
+        const items = Array.from({ length: dataLength }, (_, i) => i);
+
+        render(
+            () => (
+                <TestVirtualFor
+                    each={items}
+                    strategy={strategy}
+                    orientation="horizontalLtr"
+                    childMargin="0px 5px"
+                    containerPadding="0px 10px 0px 0px"
+                    containerSetup={(container, expander) => {
+                        container.style.display = 'grid';
+                        container.style.gridAutoFlow = 'column';
+                        container.style.gridTemplateRows = 'repeat(3, 100px)';
+                        container.style.gridAutoColumns = 'max-content';
+                        container.style.alignItems = 'start';
+                        container.style.justifyItems = 'start';
+                        container.style.boxSizing = 'border-box';
+                        container.style.overflowX = 'hidden';
+                        expander.style.gridRow = '1 / -1';
+                    }}
+                >
+                    {(item) => (
+                        <div
+                            style={{
+                                width: item === 1 ? '60px' : item === penultimateIndex ? '65px' : '40px',
+                            }}
+                        />
+                    )}
+                </TestVirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // Record 0 (left): 5px marginLeft + 60px = 65px (+15px) -> baseSize + 15
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.contentSize).toBe(baseSize + 15);
+
+        // Scroll Window to the right end so the last record is rendered and measured
+        window.scrollTo(baseSize + 500, 0);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // First column after expander loses 5px prev marginRight (-5px),
+        // Last record (right end): 5px prev marginRight + 5px marginLeft + 65px + 5px marginRight + 10px paddingRight = 90px (+40px) -> baseSize + 50
+        expect(strategy.contentSize).toBe(baseSize + 50);
+    });
+
+    it('Should measure records with end container padding, child margins, and includeEndOffset: true on scroll (Window viewport, horizontalRtl, recordLength = 3).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({
+            estimatedSize: 50,
+            bufferPx: 100,
+            recordLength: 3,
+            includeEndOffset: true,
+        });
+
+        const recordCount = Math.ceil((window.innerWidth + 300) / 50);
+        const dataLength = recordCount * 3 - 1;
+        const baseSize = recordCount * 50;
+        const penultimateIndex = dataLength - 2;
+        const items = Array.from({ length: dataLength }, (_, i) => i);
+
+        const prevDir = document.documentElement.dir;
+        document.documentElement.dir = 'rtl';
+
+        render(
+            () => (
+                <TestVirtualFor
+                    each={items}
+                    strategy={strategy}
+                    orientation="horizontalRtl"
+                    childMargin="0px 5px"
+                    containerPadding="0px 0px 0px 10px"
+                    containerSetup={(container, expander) => {
+                        container.style.display = 'grid';
+                        container.style.gridAutoFlow = 'column';
+                        container.style.gridTemplateRows = 'repeat(3, 100px)';
+                        container.style.gridAutoColumns = 'max-content';
+                        container.style.alignItems = 'start';
+                        container.style.justifyItems = 'start';
+                        container.style.boxSizing = 'border-box';
+                        container.style.overflowX = 'hidden';
+                        expander.style.gridRow = '1 / -1';
+                    }}
+                >
+                    {(item) => (
+                        <div
+                            style={{
+                                width: item === 1 ? '60px' : item === penultimateIndex ? '65px' : '40px',
+                            }}
+                        />
+                    )}
+                </TestVirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // Record 0 (right): 5px marginRight + 60px = 65px (+15px) -> baseSize + 15
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.contentSize).toBe(baseSize + 15);
+
+        // Scroll Window to the left end (negative scrollX in dir="rtl") so the last record is measured
+        window.scrollTo(-(baseSize + 500), 0);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // First column after expander loses 5px prev marginLeft (-5px),
+        // Last record (left end): 5px prev marginLeft + 5px marginRight + 65px + 5px marginLeft + 10px paddingLeft = 90px (+40px) -> baseSize + 50
+        expect(strategy.contentSize).toBe(baseSize + 50);
+
+        document.documentElement.dir = prevDir;
+    });
+
+    it('Should reactively update contentSize when includeEndOffset changes dynamically (verticalTtb, recordLength = 3).', async () => {
+        const [includeEndOffset, setIncludeEndOffset] = createSignal(false);
+        const items = Array.from({ length: 10 }, (_, i) => i);
+        let strategy!: _EstimatedRecordSizeStrategy;
+
+        render(
+            () => {
+                strategy = new _EstimatedRecordSizeStrategy({
+                    estimatedSize: 50,
+                    bufferPx: 100,
+                    recordLength: 3,
+                    get includeEndOffset() {
+                        return includeEndOffset();
+                    },
+                });
+
+                return (
+                    <VirtualScrollViewport style={{ width: '320px', height: '300px', 'overflow-y': 'scroll' }}>
+                        <TestVirtualFor
+                            each={items}
+                            strategy={strategy}
+                            orientation="verticalTtb"
+                            childMargin="5px 0px"
+                            containerPadding="0px 0px 10px 0px"
+                            containerSetup={(container, expander) => {
+                                container.style.display = 'grid';
+                                container.style.gridTemplateColumns = 'repeat(3, 100px)';
+                                container.style.gridAutoRows = 'max-content';
+                                container.style.alignItems = 'start';
+                                container.style.justifyItems = 'start';
+                                container.style.boxSizing = 'border-box';
+                                container.style.overflowY = 'hidden';
+                                expander.style.gridColumn = '1 / -1';
+                            }}
+                        >
+                            {(item) => (
+                                <div
+                                    style={{
+                                        height: item === 1 ? '60px' : item === 9 ? '65px' : '40px',
+                                    }}
+                                />
+                            )}
+                        </TestVirtualFor>
+                    </VirtualScrollViewport>
+                );
+            },
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // includeEndOffset = false:
+        // Row 0: 5px + 60px = 65px
+        // Rows 1..2: 2 * (5px + 5px + 40px) = 100px
+        // Row 3 (item 9): 5px + 5px + 65px = 75px -> total = 240px
+        expect(strategy.contentSize).toBe(240);
+
+        // Toggle includeEndOffset -> true (+5px child marginBottom + 10px container paddingBottom = +15px -> 255px)
+        setIncludeEndOffset(true);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.contentSize).toBe(255);
+
+        // Toggle includeEndOffset -> false (-15px -> 240px)
+        setIncludeEndOffset(false);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(strategy.contentSize).toBe(240);
+    });
+
+    it('Should validate arguments passed to scrollToOffset() and throw descriptive errors in dev mode.', () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+
+        expect(() => strategy.scrollToOffset('100' as any)).toThrow(
+            'VirtualScrollViewportController.scrollToOffset(): Invalid first argument! Expected a number.'
+        );
+        expect(() => strategy.scrollToOffset(Number.NaN)).toThrow(
+            'VirtualScrollViewportController.scrollToOffset(): Invalid first argument! NaN is not supported.'
+        );
+        expect(() => strategy.scrollToOffset(Number.POSITIVE_INFINITY)).toThrow(
+            'VirtualScrollViewportController.scrollToOffset(): Invalid first argument! Infinite numbers are not supported.'
+        );
+        expect(() => strategy.scrollToOffset(Number.NEGATIVE_INFINITY)).toThrow(
+            'VirtualScrollViewportController.scrollToOffset(): Invalid first argument! Infinite numbers are not supported.'
+        );
+        expect(() => strategy.scrollToOffset(100, 'invalid' as any)).toThrow(
+            'VirtualScrollViewportController.scrollToOffset(): Invalid second argument! Expected one of the following values: \'auto\', \'instant\', \'smooth\' or nothing.'
+        );
+    });
+
+    it('Should validate arguments passed to scrollByOffset() and throw descriptive errors in dev mode.', () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+
+        expect(() => strategy.scrollByOffset('100' as any)).toThrow(
+            'VirtualScrollViewportController.scrollByOffset(): Invalid first argument! Expected a number.'
+        );
+        expect(() => strategy.scrollByOffset(Number.NaN)).toThrow(
+            'VirtualScrollViewportController.scrollByOffset(): Invalid first argument! NaN is not supported.'
+        );
+        expect(() => strategy.scrollByOffset(Number.POSITIVE_INFINITY)).toThrow(
+            'VirtualScrollViewportController.scrollByOffset(): Invalid first argument! Infinite numbers are not supported.'
+        );
+        expect(() => strategy.scrollByOffset(Number.NEGATIVE_INFINITY)).toThrow(
+            'VirtualScrollViewportController.scrollByOffset(): Invalid first argument! Infinite numbers are not supported.'
+        );
+        expect(() => strategy.scrollByOffset(100, 'invalid' as any)).toThrow(
+            'VirtualScrollViewportController.scrollByOffset(): Invalid second argument! Expected one of the following values: \'auto\', \'instant\', \'smooth\' or nothing.'
+        );
+    });
+
+    it('Should validate arguments passed to scrollToIndex() and throw descriptive errors in dev mode.', () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+
+        expect(() => strategy.scrollToIndex('5' as any)).toThrow(
+            'VirtualScrollViewportController.scrollToIndex(): Invalid first argument! Expected a number.'
+        );
+        expect(() => strategy.scrollToIndex(Number.NaN)).toThrow(
+            'VirtualScrollViewportController.scrollToIndex(): Invalid first argument! NaN is not supported.'
+        );
+        expect(() => strategy.scrollToIndex(Number.POSITIVE_INFINITY)).toThrow(
+            'VirtualScrollViewportController.scrollToIndex(): Invalid first argument! Infinite numbers are not supported.'
+        );
+        expect(() => strategy.scrollToIndex(0, [] as any)).toThrow(
+            'VirtualScrollViewportController.scrollToIndex(): Invalid second argument! Expected a non-array object or nothing.'
+        );
+        expect(() => strategy.scrollToIndex(0, { align: 'top' as any })).toThrow(
+            'VirtualScrollViewportController.scrollToIndex({ align }): Invalid argument! Expected one of the following values: \'start\', \'center\', \'end\', \'auto\' or nothing.'
+        );
+        expect(() => strategy.scrollToIndex(0, { behavior: 'fast' as any })).toThrow(
+            'VirtualScrollViewportController.scrollToIndex({ behavior }): Invalid argument! Expected one of the following values: \'auto\', \'instant\', \'smooth\' or nothing.'
+        );
+        expect(() => strategy.scrollToIndex(0, { offset: '10' as any })).toThrow(
+            'VirtualScrollViewportController.scrollToIndex({ offset }): Invalid argument! Expected a number or nothing.'
+        );
+        expect(() => strategy.scrollToIndex(0, { offset: Number.NaN })).toThrow(
+            'VirtualScrollViewportController.scrollToIndex({ offset }): Invalid argument! NaN is not supported.'
+        );
+        expect(() => strategy.scrollToIndex(0, { offset: Number.POSITIVE_INFINITY })).toThrow(
+            'VirtualScrollViewportController.scrollToIndex({ offset }): Invalid argument! Infinite numbers are not supported.'
+        );
+    });
+
+    it('Should validate arguments passed to scrollToStart() and throw descriptive errors in dev mode.', () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+
+        expect(() => strategy.scrollToStart('invalid' as any)).toThrow(
+            'VirtualScrollViewportController.scrollToStart(): Invalid argument! Expected one of the following values: \'auto\', \'instant\', \'smooth\' or nothing.'
+        );
+    });
+
+    it('Should validate arguments passed to scrollToEnd() and throw descriptive errors in dev mode.', () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+
+        expect(() => strategy.scrollToEnd('invalid' as any)).toThrow(
+            'VirtualScrollViewportController.scrollToEnd(): Invalid argument! Expected one of the following values: \'auto\', \'instant\', \'smooth\' or nothing.'
+        );
+    });
+
+    it('Should validate arguments passed to getItemOffset() and throw descriptive errors in dev mode.', () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+
+        expect(() => strategy.getItemOffset('0' as any)).toThrow(
+            'VirtualScrollViewportController.getItemOffset(): Invalid argument! Expected a number.'
+        );
+        expect(() => strategy.getItemOffset(Number.NaN)).toThrow(
+            'VirtualScrollViewportController.getItemOffset(): Invalid argument! NaN is not supported.'
+        );
+        expect(() => strategy.getItemOffset(Number.POSITIVE_INFINITY)).toThrow(
+            'VirtualScrollViewportController.getItemOffset(): Invalid argument! Infinite numbers are not supported.'
+        );
+    });
+
+    it('Should validate arguments passed to isIndexReachable() and throw descriptive errors in dev mode.', () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+
+        expect(() => strategy.isIndexReachable('0' as any)).toThrow(
+            'VirtualScrollViewportController.isIndexReachable(): Invalid argument! Expected a number.'
+        );
+        expect(() => strategy.isIndexReachable(Number.NaN)).toThrow(
+            'VirtualScrollViewportController.isIndexReachable(): Invalid argument! NaN is not supported.'
+        );
+        expect(() => strategy.isIndexReachable(Number.POSITIVE_INFINITY)).toThrow(
+            'VirtualScrollViewportController.isIndexReachable(): Invalid argument! Infinite numbers are not supported.'
+        );
+    });
+    ////////////////////////////////
+    it('Should scroll to the target offset (Element viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport ref={viewportEl} style={{ height: '300px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalTtb">
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        strategy.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(500);
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(400);
+    });
+/////////////
+    it('Should scroll to the target offset (Element viewport, verticalBtt).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ height: '300px', overflow: 'auto', display: 'flex', 'flex-direction': 'column-reverse' }}
+                >
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalBtt">
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        strategy.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(-500);
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(400);
+    });
+/////////////
+    it('Should scroll to the target offset (Element viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport ref={viewportEl} style={{ width: '300px', height: '100px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="horizontalLtr">
+                        {(item) => <div style={{ width: '50px', height: '100%' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        strategy.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(500);
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(400);
+    });
+//////////////////
+    it('Should scroll to the target offset (Element viewport, horizontalRtl).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ width: '300px', height: '100px', overflow: 'auto', display: 'flex', 'flex-direction': 'row-reverse' }}
+                >
+                    <VirtualFor each={items} strategy={strategy} orientation="horizontalRtl">
+                        {(item) => <div style={{ width: '50px', height: '100%' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        strategy.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(-500);
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(400);
+    });
+///////////////
+    it('Should scroll by relative offset twice (Element viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport ref={viewportEl} style={{ height: '300px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollByOffset(300);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(300);
+        expect(strategy.startIndex).toBe(4);
+        expect(strategy.renderOffset).toBe(200);
+
+        controller.scrollByOffset(200);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(500);
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(400);
+    });
+/////////////////
+    it('Should scroll by relative offset twice (Element viewport, verticalBtt).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ height: '300px', overflow: 'auto', display: 'flex', 'flex-direction': 'column-reverse' }}
+                >
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalBtt" ref={controller}>
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollByOffset(300);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(-300);
+        expect(strategy.startIndex).toBe(4);
+        expect(strategy.renderOffset).toBe(200);
+
+        controller.scrollByOffset(200);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(-500);
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(400);
+    });
+/////////////////
+    it('Should scroll by relative offset twice (Element viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport ref={viewportEl} style={{ width: '300px', height: '100px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="horizontalLtr" ref={controller}>
+                        {(item) => <div style={{ width: '50px', height: '100%' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollByOffset(300);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(300);
+        expect(strategy.startIndex).toBe(4);
+        expect(strategy.renderOffset).toBe(200);
+
+        controller.scrollByOffset(200);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(500);
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(400);
+    });
+/////////////////
+    it('Should scroll by relative offset twice (Element viewport, horizontalRtl).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ width: '300px', height: '100px', overflow: 'auto', display: 'flex', 'flex-direction': 'row-reverse' }}
+                >
+                    <VirtualFor each={items} strategy={strategy} orientation="horizontalRtl" ref={controller}>
+                        {(item) => <div style={{ width: '50px', height: '100%' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollByOffset(300);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(-300);
+        expect(strategy.startIndex).toBe(4);
+        expect(strategy.renderOffset).toBe(200);
+
+        controller.scrollByOffset(200);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(-500);
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(400);
+    });
+
+    it('Should log console.error and not scroll when scrollToIndex() is called with out-of-bounds or unreachable index.', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 3 });
+        const items = Array.from({ length: 30 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        render(
+            () => (
+                <VirtualScrollViewport ref={viewportEl} style={{ height: '300px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // Out-of-bounds indices
+        controller.scrollToIndex(-1);
+        expect(errorSpy).toHaveBeenCalledWith(
+            'EstimatedRecordSizeStrategy.scrollToIndex(-1): Index is out of bounds or not currently reachable.'
+        );
+        expect(viewportEl.scrollTop).toBe(0);
+
+        controller.scrollToIndex(30);
+        expect(errorSpy).toHaveBeenCalledWith(
+            'EstimatedRecordSizeStrategy.scrollToIndex(30): Index is out of bounds or not currently reachable.'
+        );
+        expect(viewportEl.scrollTop).toBe(0);
+
+        // Unreachable index (only indices 0..23 are rendered initially)
+        controller.scrollToIndex(25);
+        expect(errorSpy).toHaveBeenCalledWith(
+            'EstimatedRecordSizeStrategy.scrollToIndex(25): Index is out of bounds or not currently reachable.'
+        );
+        expect(viewportEl.scrollTop).toBe(0);
+
+        errorSpy.mockRestore();
+    });
+////////////////////////
+    it('Should scroll to start, middle, and end items of records with recordLength = 3 (Element viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 3 });
+        const items = Array.from({ length: 60 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport ref={viewportEl} style={{ height: '300px', overflow: 'auto' }}>
+                    <VirtualFor
+                        each={items}
+                        strategy={strategy}
+                        orientation="verticalTtb"
+                        ref={controller}
+                        containerSetup={(container, expander) => {
+                            container.style.display = 'flex';
+                            container.style.flexDirection = 'row';
+                            container.style.flexWrap = 'wrap';
+                            container.style.alignContent = 'flex-start';
+                            container.style.flexShrink = '0';
+                            container.style.width = '300px';
+                            expander.style.width = '100%';
+                            expander.style.flexShrink = '0';
+                        }}
+                    >
+                        {(item) => <div style={{ width: '100px', height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // 1. Scroll forward to the first item of record 6 (index 18 -> 6 * 50 = 300px)
+        controller.scrollToIndex(18);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(300);
+        expect(strategy.startIndex).toBe(12);
+
+        // 2. Scroll backward to the middle item of record 4 (index 13 -> 4 * 50 = 200px)
+        controller.scrollToIndex(13);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(200);
+        expect(strategy.startIndex).toBe(6);
+
+        // 3. Scroll forward to the last item of record 8 (index 26 -> 8 * 50 = 400px)
+        controller.scrollToIndex(26);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(400);
+        expect(strategy.startIndex).toBe(18);
+    });
+//////////////////////////
+    it('Should scroll to start, middle, and end items of records with recordLength = 3 (Element viewport, verticalBtt).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 3 });
+        const items = Array.from({ length: 60 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ height: '300px', overflow: 'auto', display: 'flex', 'flex-direction': 'column-reverse' }}
+                >
+                    <VirtualFor
+                        each={items}
+                        strategy={strategy}
+                        orientation="verticalBtt"
+                        ref={controller}
+                        containerSetup={(container, expander) => {
+                            container.style.display = 'flex';
+                            container.style.flexDirection = 'row-reverse';
+                            container.style.flexWrap = 'wrap-reverse';
+                            container.style.alignContent = 'flex-start';
+                            container.style.flexShrink = '0';
+                            container.style.width = '300px';
+                            expander.style.width = '100%';
+                            expander.style.flexShrink = '0';
+                        }}
+                    >
+                        {(item) => <div style={{ width: '100px', height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // 1. Scroll forward to the first item of record 6 (index 18 -> 300px)
+        controller.scrollToIndex(18);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(-300);
+        expect(strategy.startIndex).toBe(12);
+
+        // 2. Scroll backward to the middle item of record 4 (index 13 -> 200px)
+        controller.scrollToIndex(13);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(-200);
+        expect(strategy.startIndex).toBe(6);
+
+        // 3. Scroll forward to the last item of record 8 (index 26 -> 400px)
+        controller.scrollToIndex(26);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(-400);
+        expect(strategy.startIndex).toBe(18);
+    });
+/////////////////
+    it('Should scroll to start, middle, and end items of records with recordLength = 3 (Element viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 3 });
+        const items = Array.from({ length: 60 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport ref={viewportEl} style={{ width: '300px', height: '300px', overflow: 'auto' }}>
+                    <VirtualFor
+                        each={items}
+                        strategy={strategy}
+                        orientation="horizontalLtr"
+                        ref={controller}
+                        containerSetup={(container, expander) => {
+                            container.style.display = 'flex';
+                            container.style.flexDirection = 'column';
+                            container.style.flexWrap = 'wrap';
+                            container.style.alignContent = 'flex-start';
+                            container.style.flexShrink = '0';
+                            container.style.height = '300px';
+                            expander.style.height = '100%';
+                            expander.style.flexShrink = '0';
+                        }}
+                    >
+                        {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // 1. Scroll forward to the first item of record 6 (index 18 -> 300px)
+        controller.scrollToIndex(18);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(300);
+        expect(strategy.startIndex).toBe(12);
+
+        // 2. Scroll backward to the middle item of record 4 (index 13 -> 200px)
+        controller.scrollToIndex(13);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(200);
+        expect(strategy.startIndex).toBe(6);
+
+        // 3. Scroll forward to the last item of record 8 (index 26 -> 400px)
+        controller.scrollToIndex(26);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(400);
+        expect(strategy.startIndex).toBe(18);
+    });
+////////////////////
+    it('Should scroll to start, middle, and end items of records with recordLength = 3 (Element viewport, horizontalRtl).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 3 });
+        const items = Array.from({ length: 60 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ width: '300px', height: '300px', overflow: 'auto', display: 'flex', 'flex-direction': 'row-reverse' }}
+                >
+                    <VirtualFor
+                        each={items}
+                        strategy={strategy}
+                        orientation="horizontalRtl"
+                        ref={controller}
+                        containerSetup={(container, expander) => {
+                            container.style.display = 'flex';
+                            container.style.flexDirection = 'column-reverse';
+                            container.style.flexWrap = 'wrap-reverse';
+                            container.style.alignContent = 'flex-start';
+                            container.style.flexShrink = '0';
+                            container.style.height = '300px';
+                            expander.style.height = '100%';
+                            expander.style.flexShrink = '0';
+                        }}
+                    >
+                        {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // 1. Scroll forward to the first item of record 6 (index 18 -> 300px)
+        controller.scrollToIndex(18);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(-300); //
+        expect(strategy.startIndex).toBe(12);
+
+        // 2. Scroll backward to the middle item of record 4 (index 13 -> 200px)
+        controller.scrollToIndex(13);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(-200);
+        expect(strategy.startIndex).toBe(6);
+
+        // 3. Scroll forward to the last item of record 8 (index 26 -> 400px)
+        controller.scrollToIndex(26);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(-400);
+        expect(strategy.startIndex).toBe(18);
+    });
+///////////////////////
+    it('Should support all scroll alignment modes forward and backward sequentially (Element viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 30 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport ref={viewportEl} style={{ height: '300px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // 1. align: 'start' forward -> index 7 (7 * 50 = 350)
+        controller.scrollToIndex(7, { align: 'start' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(350);
+
+        // 2. align: 'start' backward -> index 5 (5 * 50 = 250)
+        controller.scrollToIndex(5, { align: 'start' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(250);
+
+        // 3. align: 'center' forward -> index 9 (450 - 125 = 325)
+        controller.scrollToIndex(9, { align: 'center' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(325);
+
+        // 4. align: 'center' backward -> index 6 (300 - 125 = 175)
+        controller.scrollToIndex(6, { align: 'center' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(175);
+
+        // 5. align: 'end' forward -> index 9 (450 - 250 = 200)
+        controller.scrollToIndex(9, { align: 'end' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(200);
+
+        // 6. align: 'end' backward -> index 6 (300 - 250 = 50)
+        controller.scrollToIndex(6, { align: 'end' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(50);
+
+        // 7. align: 'auto' forward -> index 7 (350..400 outside 50..350 -> 400 - 300 = 100)
+        controller.scrollToIndex(7, { align: 'auto' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(100);
+
+        // 8. align: 'auto' backward -> index 1 (50..100 outside 100..400 -> 50)
+        controller.scrollToIndex(1, { align: 'auto' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(50);
+    });
+///////////////////////////
+    it('Should support all scroll alignment modes forward and backward sequentially (Element viewport, verticalBtt).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 30 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ height: '300px', overflow: 'auto', display: 'flex', 'flex-direction': 'column-reverse' }}
+                >
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalBtt" ref={controller}>
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // 1. align: 'start' forward -> index 7 (7 * 50 = 350 -> -350)
+        controller.scrollToIndex(7, { align: 'start' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(-350);
+
+        // 2. align: 'start' backward -> index 5 (5 * 50 = 250 -> -250)
+        controller.scrollToIndex(5, { align: 'start' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(-250);
+
+        // 3. align: 'center' forward -> index 9 (450 - 125 = 325 -> -325)
+        controller.scrollToIndex(9, { align: 'center' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(-325);
+
+        // 4. align: 'center' backward -> index 6 (300 - 125 = 175 -> -175)
+        controller.scrollToIndex(6, { align: 'center' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(-175);
+
+        // 5. align: 'end' forward -> index 9 (450 - 250 = 200 -> -200)
+        controller.scrollToIndex(9, { align: 'end' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(-200);
+
+        // 6. align: 'end' backward -> index 6 (300 - 250 = 50 -> -50)
+        controller.scrollToIndex(6, { align: 'end' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(-50);
+
+        // 7. align: 'auto' forward -> index 7 (350..400 outside 50..350 -> 400 - 300 = 100 -> -100)
+        controller.scrollToIndex(7, { align: 'auto' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(-100);
+
+        // 8. align: 'auto' backward -> index 1 (50..100 outside 100..400 -> 50 -> -50)
+        controller.scrollToIndex(1, { align: 'auto' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(-50);
+    });
+////////////////////////
+    it('Should support all scroll alignment modes forward and backward sequentially (Element viewport, horizontalRtl).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 30 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ width: '300px', height: '100px', overflow: 'auto', display: 'flex', 'flex-direction': 'row-reverse' }}
+                >
+                    <VirtualFor each={items} strategy={strategy} orientation="horizontalRtl" ref={controller}>
+                        {(item) => <div style={{ width: '50px', height: '100%' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // 1. align: 'start' forward -> index 7 (7 * 50 = 350 -> -350)
+        controller.scrollToIndex(7, { align: 'start' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(-350);
+
+        // 2. align: 'start' backward -> index 5 (5 * 50 = 250 -> -250)
+        controller.scrollToIndex(5, { align: 'start' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(-250);
+
+        // 3. align: 'center' forward -> index 9 (450 - 125 = 325 -> -325)
+        controller.scrollToIndex(9, { align: 'center' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(-325);
+
+        // 4. align: 'center' backward -> index 6 (300 - 125 = 175 -> -175)
+        controller.scrollToIndex(6, { align: 'center' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(-175);
+
+        // 5. align: 'end' forward -> index 9 (450 - 250 = 200 -> -200)
+        controller.scrollToIndex(9, { align: 'end' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(-200);
+
+        // 6. align: 'end' backward -> index 6 (300 - 250 = 50 -> -50)
+        controller.scrollToIndex(6, { align: 'end' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(-50);
+
+        // 7. align: 'auto' forward -> index 7 (350..400 outside 50..350 -> 400 - 300 = 100 -> -100)
+        controller.scrollToIndex(7, { align: 'auto' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(-100);
+
+        // 8. align: 'auto' backward -> index 1 (50..100 outside 100..400 -> 50 -> -50)
+        controller.scrollToIndex(1, { align: 'auto' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(-50);
+    });
+//////////////////////////
+    it('Should support all scroll alignment modes forward and backward sequentially (Element viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 30 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport ref={viewportEl} style={{ width: '300px', height: '100px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="horizontalLtr" ref={controller}>
+                        {(item) => <div style={{ width: '50px', height: '100%' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // 1. align: 'start' forward -> index 7 (7 * 50 = 350)
+        controller.scrollToIndex(7, { align: 'start' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(350);
+
+        // 2. align: 'start' backward -> index 5 (5 * 50 = 250)
+        controller.scrollToIndex(5, { align: 'start' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(250);
+
+        // 3. align: 'center' forward -> index 9 (450 - 125 = 325)
+        controller.scrollToIndex(9, { align: 'center' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(325);
+
+        // 4. align: 'center' backward -> index 6 (300 - 125 = 175)
+        controller.scrollToIndex(6, { align: 'center' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(175);
+
+        // 5. align: 'end' forward -> index 9 (450 - 250 = 200)
+        controller.scrollToIndex(9, { align: 'end' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(200);
+
+        // 6. align: 'end' backward -> index 6 (300 - 250 = 50)
+        controller.scrollToIndex(6, { align: 'end' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(50);
+
+        // 7. align: 'auto' forward -> index 7 (350..400 outside 50..350 -> 400 - 300 = 100)
+        controller.scrollToIndex(7, { align: 'auto' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(100);
+
+        // 8. align: 'auto' backward -> index 1 (50..100 outside 100..400 -> 50)
+        controller.scrollToIndex(1, { align: 'auto' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(50);
+    });
+/////////////////////////
+    it('Should scroll to the start of the scroll axis (Element viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport ref={viewportEl} style={{ height: '300px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(500);
+
+        controller.scrollToStart();
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(0);
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.renderOffset).toBe(0);
+    });
+////////////////////////
+    it('Should scroll to the start of the scroll axis (Element viewport, verticalBtt).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ height: '300px', overflow: 'auto', display: 'flex', 'flex-direction': 'column-reverse' }}
+                >
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalBtt" ref={controller}>
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollTop).toBe(-500);
+
+        controller.scrollToStart();
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(0);
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.renderOffset).toBe(0);
+    });
+///////////////////////
+    it('Should scroll to the start of the scroll axis (Element viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport ref={viewportEl} style={{ width: '300px', height: '100px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="horizontalLtr" ref={controller}>
+                        {(item) => <div style={{ width: '50px', height: '100%' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(500);
+
+        controller.scrollToStart();
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(0);
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.renderOffset).toBe(0);
+    });
+////////////////////////
+    it('Should scroll to the start of the scroll axis (Element viewport, horizontalRtl).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ width: '300px', height: '100px', overflow: 'auto', display: 'flex', 'flex-direction': 'row-reverse' }}
+                >
+                    <VirtualFor each={items} strategy={strategy} orientation="horizontalRtl" ref={controller}>
+                        {(item) => <div style={{ width: '50px', height: '100%' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(viewportEl.scrollLeft).toBe(-500);
+
+        controller.scrollToStart();
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(0);
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.renderOffset).toBe(0);
+    });
+////////////////////////
+    it('Should apply the additional pixel offset option when calling scrollToIndex() (Element viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 30 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport ref={viewportEl} style={{ height: '300px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // Scroll forward to index 7 (350px) with offset: -40 (e.g., sticky header) -> 310px
+        controller.scrollToIndex(7, { align: 'start', offset: -40 });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(310);
+
+        // Scroll backward to index 5 (250px) with offset: 25 -> 275px
+        controller.scrollToIndex(5, { align: 'start', offset: 25 });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(275);
+    });
+
+    it('Should log console.error and not scroll when scrollToEnd() is called while the end of the list is not rendered.', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        render(
+            () => (
+                <VirtualScrollViewport ref={viewportEl} style={{ height: '300px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.fullyScrollable).toBe(false);
+
+        controller.scrollToEnd();
+        expect(errorSpy).toHaveBeenCalledWith(
+            'EstimatedRecordSizeStrategy.scrollToEnd(): Cannot scroll to the end because the end of the list is not currently rendered.'
+        );
+        expect(viewportEl.scrollTop).toBe(0);
+
+        errorSpy.mockRestore();
+    });
+/////////////////////////////////
+    it('Should scroll to the end of the scroll axis when the end of the list is rendered (Element viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport ref={viewportEl} style={{ height: '300px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // Scroll close enough to the end so the last item (index 19) is rendered
+        controller.scrollToOffset(600);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToEnd();
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(700);
+    });
+/////////////////////////
+    it('Should scroll to the end of the scroll axis when the end of the list is rendered (Element viewport, verticalBtt).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ height: '300px', overflow: 'auto', display: 'flex', 'flex-direction': 'column-reverse' }}
+                >
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalBtt" ref={controller}>
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToOffset(600);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToEnd();
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollTop).toBe(-700);
+    });
+///////////////////////////
+    it('Should scroll to the end of the scroll axis when the end of the list is rendered (Element viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport ref={viewportEl} style={{ width: '300px', height: '100px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="horizontalLtr" ref={controller}>
+                        {(item) => <div style={{ width: '50px', height: '100%' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToOffset(600);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToEnd();
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(700);
+    });
+/////////////////////////////
+    it('Should scroll to the end of the scroll axis when the end of the list is rendered (Element viewport, horizontalRtl).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let viewportEl!: HTMLDivElement;
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    ref={viewportEl}
+                    style={{ width: '300px', height: '100px', overflow: 'auto', display: 'flex', 'flex-direction': 'row-reverse' }}
+                >
+                    <VirtualFor each={items} strategy={strategy} orientation="horizontalRtl" ref={controller}>
+                        {(item) => <div style={{ width: '50px', height: '100%' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToOffset(600);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToEnd();
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(viewportEl.scrollLeft).toBe(-700);
+    });
+
+    it('Should return undefined from getItemOffset() when the index is out of bounds or not currently reachable.', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        // Before attachment -> undefined
+        expect(strategy.getItemOffset(0)).toBeUndefined();
+
+        render(
+            () => (
+                <VirtualScrollViewport style={{ height: '300px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // Out-of-bounds indices
+        expect(controller.getItemOffset(-1)).toBeUndefined();
+        expect(controller.getItemOffset(20)).toBeUndefined();
+        expect(controller.getItemOffset(100)).toBeUndefined();
+
+        // Reachable range initially is 0..7 (300px viewport + 100px buffer = 8 items * 50px)
+        expect(controller.getItemOffset(8)).toBeUndefined();
+        expect(controller.getItemOffset(15)).toBeUndefined();
+    });
+
+    it('Should return the exact item offset relative to the container start (Element viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport style={{ height: '300px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.getItemOffset(0)).toBe(0);
+        expect(controller.getItemOffset(5)).toBe(250);
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.getItemOffset(8)).toBe(-100);
+        expect(controller.getItemOffset(14)).toBe(200);
+    });
+
+    it('Should return the exact item offset relative to the viewport start (Element viewport, verticalBtt).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    style={{ height: '300px', overflow: 'auto', display: 'flex', 'flex-direction': 'column-reverse' }}
+                >
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalBtt" ref={controller}>
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.getItemOffset(0)).toBe(0);
+        expect(controller.getItemOffset(5)).toBe(250);
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.getItemOffset(8)).toBe(-100);
+        expect(controller.getItemOffset(14)).toBe(200);
+    });
+
+    it('Should return the exact item offset relative to the viewport start (Element viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport style={{ width: '300px', height: '100px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="horizontalLtr" ref={controller}>
+                        {(item) => <div style={{ width: '50px', height: '100%' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.getItemOffset(0)).toBe(0);
+        expect(controller.getItemOffset(5)).toBe(250);
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.getItemOffset(8)).toBe(-100);
+        expect(controller.getItemOffset(14)).toBe(200);
+    });
+
+    it('Should return the exact item offset relative to the viewport start (Element viewport, horizontalRtl).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualScrollViewport
+                    style={{ width: '300px', height: '100px', overflow: 'auto', display: 'flex', 'flex-direction': 'row-reverse' }}
+                >
+                    <VirtualFor each={items} strategy={strategy} orientation="horizontalRtl" ref={controller}>
+                        {(item) => <div style={{ width: '50px', height: '100%' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.getItemOffset(0)).toBe(0);
+        expect(controller.getItemOffset(5)).toBe(250);
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.getItemOffset(8)).toBe(-100);
+        expect(controller.getItemOffset(14)).toBe(200);
+    });
+
+    it('Should accurately report whether an index is currently reachable via isIndexReachable().', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 20 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        // Before attachment -> false
+        expect(strategy.isIndexReachable(0)).toBe(false);
+
+        render(
+            () => (
+                <VirtualScrollViewport style={{ height: '300px', overflow: 'auto' }}>
+                    <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                        {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                    </VirtualFor>
+                </VirtualScrollViewport>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // Out-of-bounds indices
+        expect(controller.isIndexReachable(-1)).toBe(false);
+        expect(controller.isIndexReachable(20)).toBe(false);
+
+        // Initial rendered range: 0..7 (300px viewport + 100px buffer = 8 items * 50px)
+        expect(controller.isIndexReachable(0)).toBe(true);
+        expect(controller.isIndexReachable(7)).toBe(true);
+        expect(controller.isIndexReachable(8)).toBe(false);
+
+        // Scroll to 500px -> rendered range shifts to 8..17
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.isIndexReachable(7)).toBe(false);
+        expect(controller.isIndexReachable(8)).toBe(true);
+        expect(controller.isIndexReachable(17)).toBe(true);
+        expect(controller.isIndexReachable(18)).toBe(false);
+    });
+
+    it('Should scroll to the target offset (Window viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 40 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                    {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollY).toBe(500);
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(400);
+    });
+
+    it('Should scroll to the target offset (Window viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 40 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor each={items} strategy={strategy} orientation="horizontalLtr" ref={controller}>
+                    {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(500);
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(400);
+    });
+
+    it('Should scroll to the target offset (Window viewport, horizontalRtl).', async () => {
+        document.documentElement.dir = 'rtl';
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 40 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor
+                    each={items}
+                    strategy={strategy}
+                    orientation="horizontalRtl"
+                    ref={controller}
+                    containerSetup={(container, expander) => {
+                        container.style.display = 'flex';
+                        container.style.flexDirection = 'row';
+                        container.style.justifyContent = 'flex-start';
+                        container.style.flexShrink = '0';
+                        container.style.overflow = 'auto';
+                        expander.style.flexShrink = '0';
+                    }}
+                >
+                    {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(-500);
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(400);
+    });
+
+    it('Should scroll by relative offset twice (Window viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 40 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                    {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollByOffset(300);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollY).toBe(300);
+        expect(strategy.startIndex).toBe(4);
+        expect(strategy.renderOffset).toBe(200);
+
+        controller.scrollByOffset(200);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollY).toBe(500);
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(400);
+    });
+
+    it('Should scroll by relative offset twice (Window viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 40 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor each={items} strategy={strategy} orientation="horizontalLtr" ref={controller}>
+                    {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollByOffset(300);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(300);
+        expect(strategy.startIndex).toBe(4);
+        expect(strategy.renderOffset).toBe(200);
+
+        controller.scrollByOffset(200);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(500);
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(400);
+    });
+
+    it('Should scroll by relative offset twice (Window viewport, horizontalRtl).', async () => {
+        document.documentElement.dir = 'rtl';
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 40 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor
+                    each={items}
+                    strategy={strategy}
+                    orientation="horizontalRtl"
+                    ref={controller}
+                    containerSetup={(container, expander) => {
+                        container.style.display = 'flex';
+                        container.style.flexDirection = 'row';
+                        container.style.justifyContent = 'flex-start';
+                        container.style.flexShrink = '0';
+                        expander.style.flexShrink = '0';
+                    }}
+                >
+                    {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollByOffset(300);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(-300);
+        expect(strategy.startIndex).toBe(4);
+        expect(strategy.renderOffset).toBe(200);
+
+        controller.scrollByOffset(200);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(-500);
+        expect(strategy.startIndex).toBe(8);
+        expect(strategy.renderOffset).toBe(400);
+    });
+
+    it('Should scroll to start, middle, and end items of records with recordLength = 3 (Window viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 3 });
+        const items = Array.from({ length: 120 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor
+                    each={items}
+                    strategy={strategy}
+                    orientation="verticalTtb"
+                    ref={controller}
+                    containerSetup={(container, expander) => {
+                        container.style.display = 'flex';
+                        container.style.flexDirection = 'row';
+                        container.style.flexWrap = 'wrap';
+                        container.style.alignContent = 'flex-start';
+                        container.style.flexShrink = '0';
+                        container.style.width = '300px';
+                        expander.style.width = '100%';
+                        expander.style.flexShrink = '0';
+                    }}
+                >
+                    {(item) => <div style={{ width: '100px', height: '50px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // 1. Scroll forward to the first item of record 6 (index 18 -> 6 * 50 = 300px)
+        controller.scrollToIndex(18);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollY).toBe(300);
+        expect(strategy.startIndex).toBe(12);
+
+        // 2. Scroll backward to the middle item of record 4 (index 13 -> 4 * 50 = 200px)
+        controller.scrollToIndex(13);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollY).toBe(200);
+        expect(strategy.startIndex).toBe(6);
+
+        // 3. Scroll forward to the last item of record 8 (index 26 -> 8 * 50 = 400px)
+        controller.scrollToIndex(26);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollY).toBe(400);
+        expect(strategy.startIndex).toBe(18);
+    });
+
+    it('Should scroll to start, middle, and end items of records with recordLength = 3 (Window viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 3 });
+        const items = Array.from({ length: 120 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor
+                    each={items}
+                    strategy={strategy}
+                    orientation="horizontalLtr"
+                    ref={controller}
+                    containerSetup={(container, expander) => {
+                        container.style.display = 'flex';
+                        container.style.flexDirection = 'column';
+                        container.style.flexWrap = 'wrap';
+                        container.style.alignContent = 'flex-start';
+                        container.style.flexShrink = '0';
+                        container.style.height = '300px';
+                        expander.style.height = '100%';
+                        expander.style.flexShrink = '0';
+                    }}
+                >
+                    {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // 1. Scroll forward to the first item of record 6 (index 18 -> 300px)
+        controller.scrollToIndex(18);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(300);
+        expect(strategy.startIndex).toBe(12);
+
+        // 2. Scroll backward to the middle item of record 4 (index 13 -> 200px)
+        controller.scrollToIndex(13);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(200);
+        expect(strategy.startIndex).toBe(6);
+
+        // 3. Scroll forward to the last item of record 8 (index 26 -> 400px)
+        controller.scrollToIndex(26);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(400);
+        expect(strategy.startIndex).toBe(18);
+    });
+
+    it('Should scroll to start, middle, and end items of records with recordLength = 3 (Window viewport, horizontalRtl).', async () => {
+        document.documentElement.dir = 'rtl';
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 3 });
+        const items = Array.from({ length: 120 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor
+                    each={items}
+                    strategy={strategy}
+                    orientation="horizontalRtl"
+                    ref={controller}
+                    containerSetup={(container, expander) => {
+                        container.style.display = 'flex';
+                        container.style.flexDirection = 'column';
+                        container.style.flexWrap = 'wrap';
+                        container.style.alignContent = 'flex-start';
+                        container.style.flexShrink = '0';
+                        container.style.height = '300px';
+                        expander.style.height = '100%';
+                        expander.style.flexShrink = '0';
+                    }}
+                >
+                    {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // 1. Scroll forward to the first item of record 6 (index 18 -> 300px)
+        controller.scrollToIndex(18);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(-300);
+        expect(strategy.startIndex).toBe(12);
+
+        // 2. Scroll backward to the middle item of record 4 (index 13 -> 200px)
+        controller.scrollToIndex(13);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(-200);
+        expect(strategy.startIndex).toBe(6);
+
+        // 3. Scroll forward to the last item of record 8 (index 26 -> 400px)
+        controller.scrollToIndex(26);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(-400);
+        expect(strategy.startIndex).toBe(18);
+    });
+
+    it('Should support all scroll alignment modes forward and backward sequentially (Window viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 60 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                    {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        const viewportSize = window.innerHeight;
+        const itemSize = 50;
+
+        // 1. align: 'start' forward -> index 7 (7 * 50 = 350)
+        controller.scrollToIndex(7, { align: 'start' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollY).toBe(350);
+
+        // 2. align: 'start' backward -> index 5 (5 * 50 = 250)
+        controller.scrollToIndex(5, { align: 'start' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollY).toBe(250);
+
+        // 3. align: 'center' forward -> index 9
+        const expectedCenter9 = 9 * itemSize - (viewportSize - itemSize) / 2;
+        controller.scrollToIndex(9, { align: 'center' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollY).toBe(expectedCenter9);
+
+        // 4. align: 'center' backward -> index 6
+        const expectedCenter6 = Math.max(0, 6 * itemSize - (viewportSize - itemSize) / 2);
+        controller.scrollToIndex(6, { align: 'center' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollY).toBe(expectedCenter6);
+
+        // 5. align: 'end' forward -> index 15
+        const expectedEnd15 = Math.max(0, 15 * itemSize - (viewportSize - itemSize));
+        controller.scrollToIndex(15, { align: 'end' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollY).toBe(expectedEnd15);
+
+        // 6. align: 'end' backward -> index 12
+        const expectedEnd12 = Math.max(0, 12 * itemSize - (viewportSize - itemSize));
+        controller.scrollToIndex(12, { align: 'end' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollY).toBe(expectedEnd12);
+
+        // 7. align: 'auto' forward -> index 16 (bottom edge aligns with viewport end)
+        const expectedAuto16 = (16 + 1) * itemSize - viewportSize;
+        controller.scrollToIndex(16, { align: 'auto' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollY).toBe(expectedAuto16);
+
+        // 8. align: 'auto' backward -> index 2 (top edge aligns with viewport start: 2 * 50 = 100)
+        controller.scrollToIndex(2, { align: 'auto' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollY).toBe(100);
+    });
+
+    it('Should support all scroll alignment modes forward and backward sequentially (Window viewport, horizontalRtl).', async () => {
+        document.documentElement.dir = 'rtl';
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 80 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor
+                    each={items}
+                    strategy={strategy}
+                    orientation="horizontalRtl"
+                    ref={controller}
+                    containerSetup={(container, expander) => {
+                        container.style.display = 'flex';
+                        container.style.flexDirection = 'row';
+                        container.style.justifyContent = 'flex-start';
+                        container.style.flexShrink = '0';
+                        expander.style.flexShrink = '0';
+                    }}
+                >
+                    {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        const viewportSize = window.innerWidth;
+        const itemSize = 50;
+
+        // 1. align: 'start' forward -> index 7 (7 * 50 = 350 -> -350)
+        controller.scrollToIndex(7, { align: 'start' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(-350);
+
+        // 2. align: 'start' backward -> index 5 (5 * 50 = 250 -> -250)
+        controller.scrollToIndex(5, { align: 'start' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(-250);
+
+        // 3. align: 'center' forward -> index 18
+        const expectedCenter18 = 18 * itemSize - (viewportSize - itemSize) / 2;
+        controller.scrollToIndex(18, { align: 'center' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(-expectedCenter18);
+
+        // 4. align: 'center' backward -> index 15
+        const expectedCenter15 = 15 * itemSize - (viewportSize - itemSize) / 2;
+        controller.scrollToIndex(15, { align: 'center' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(-expectedCenter15);
+
+        // 5. align: 'end' forward -> index 30
+        const expectedEnd30 = 30 * itemSize - (viewportSize - itemSize);
+        controller.scrollToIndex(30, { align: 'end' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(-expectedEnd30);
+
+        // 6. align: 'end' backward -> index 27
+        const expectedEnd27 = 27 * itemSize - (viewportSize - itemSize);
+        controller.scrollToIndex(27, { align: 'end' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(-expectedEnd27);
+
+        // 7. align: 'auto' forward -> index 29 (rendered in buffer, partially/fully past viewport end)
+        const expectedAuto29 = (29 + 1) * itemSize - viewportSize;
+        controller.scrollToIndex(29, { align: 'auto' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(-expectedAuto29);
+
+        // 8. align: 'auto' backward -> index 2 (2 * 50 = 100 -> -100)
+        controller.scrollToIndex(2, { align: 'auto' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(-100);
+    });
+
+    it('Should support all scroll alignment modes forward and backward sequentially (Window viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 80 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor each={items} strategy={strategy} orientation="horizontalLtr" ref={controller}>
+                    {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        const viewportSize = window.innerWidth;
+        const itemSize = 50;
+
+        // 1. align: 'start' forward -> index 7 (7 * 50 = 350)
+        controller.scrollToIndex(7, { align: 'start' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(350);
+
+        // 2. align: 'start' backward -> index 5 (5 * 50 = 250)
+        controller.scrollToIndex(5, { align: 'start' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(250);
+
+        // 3. align: 'center' forward -> index 18
+        const expectedCenter18 = 18 * itemSize - (viewportSize - itemSize) / 2;
+        controller.scrollToIndex(18, { align: 'center' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(expectedCenter18);
+
+        // 4. align: 'center' backward -> index 15
+        const expectedCenter15 = 15 * itemSize - (viewportSize - itemSize) / 2;
+        controller.scrollToIndex(15, { align: 'center' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(expectedCenter15);
+
+        // 5. align: 'end' forward -> index 30
+        const expectedEnd30 = 30 * itemSize - (viewportSize - itemSize);
+        controller.scrollToIndex(30, { align: 'end' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(expectedEnd30);
+
+        // 6. align: 'end' backward -> index 27
+        const expectedEnd27 = 27 * itemSize - (viewportSize - itemSize);
+        controller.scrollToIndex(27, { align: 'end' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(expectedEnd27);
+
+        // 7. align: 'auto' forward -> index 29
+        const expectedAuto29 = (29 + 1) * itemSize - viewportSize;
+        controller.scrollToIndex(29, { align: 'auto' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(expectedAuto29);
+
+        // 8. align: 'auto' backward -> index 2 (2 * 50 = 100)
+        controller.scrollToIndex(2, { align: 'auto' });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(100);
+    });
+
+    it('Should scroll to the start of the scroll axis (Window viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 40 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                    {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollY).toBe(500);
+
+        controller.scrollToStart();
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollY).toBe(0);
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.renderOffset).toBe(0);
+    });
+
+    it('Should scroll to the start of the scroll axis (Window viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 40 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor each={items} strategy={strategy} orientation="horizontalLtr" ref={controller}>
+                    {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(500);
+
+        controller.scrollToStart();
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(0);
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.renderOffset).toBe(0);
+    });
+
+    it('Should scroll to the start of the scroll axis (Window viewport, horizontalRtl).', async () => {
+        document.documentElement.dir = 'rtl';
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 40 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor
+                    each={items}
+                    strategy={strategy}
+                    orientation="horizontalRtl"
+                    ref={controller}
+                    containerSetup={(container, expander) => {
+                        container.style.display = 'flex';
+                        container.style.flexDirection = 'row';
+                        container.style.justifyContent = 'flex-start';
+                        container.style.flexShrink = '0';
+                        expander.style.flexShrink = '0';
+                    }}
+                >
+                    {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+        expect(window.scrollX).toBe(-500);
+
+        controller.scrollToStart();
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(0);
+        expect(strategy.startIndex).toBe(0);
+        expect(strategy.renderOffset).toBe(0);
+    });
+
+    it('Should apply the additional pixel offset option when calling scrollToIndex() (Window viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 40 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                    {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        // Scroll forward to index 7 (350px) with offset: -40 (e.g., sticky header) -> 310px
+        controller.scrollToIndex(7, { align: 'start', offset: -40 });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollY).toBe(310);
+
+        // Scroll backward to index 5 (250px) with offset: 25 -> 275px
+        controller.scrollToIndex(5, { align: 'start', offset: 25 });
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollY).toBe(275);
+    });
+
+    it('Should scroll to the end of the scroll axis when the end of the list is rendered (Window viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 60 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                    {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        const maxScroll = 3000 - window.innerHeight;
+
+        // Scroll close enough to the end so the last item (index 59) is rendered
+        controller.scrollToOffset(maxScroll - 100);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToEnd();
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollY).toBe(maxScroll);
+    });
+
+    it('Should scroll to the end of the scroll axis when the end of the list is rendered (Window viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 60 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor each={items} strategy={strategy} orientation="horizontalLtr" ref={controller}>
+                    {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        const maxScroll = 3000 - window.innerWidth;
+
+        controller.scrollToOffset(maxScroll - 100);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToEnd();
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(maxScroll);
+    });
+
+    it('Should scroll to the end of the scroll axis when the end of the list is rendered (Window viewport, horizontalRtl).', async () => {
+        document.documentElement.dir = 'rtl';
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 60 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor
+                    each={items}
+                    strategy={strategy}
+                    orientation="horizontalRtl"
+                    ref={controller}
+                    containerSetup={(container, expander) => {
+                        container.style.display = 'flex';
+                        container.style.flexDirection = 'row';
+                        container.style.justifyContent = 'flex-start';
+                        container.style.flexShrink = '0';
+                        expander.style.flexShrink = '0';
+                    }}
+                >
+                    {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        const maxScroll = 3000 - window.innerWidth;
+
+        controller.scrollToOffset(maxScroll - 100);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        controller.scrollToEnd();
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(window.scrollX).toBe(-maxScroll);
+    });
+
+    it('Should return the exact item offset relative to the viewport start (Window viewport, verticalTtb).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 40 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor each={items} strategy={strategy} orientation="verticalTtb" ref={controller}>
+                    {(item) => <div style={{ height: '50px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.getItemOffset(0)).toBe(0);
+        expect(controller.getItemOffset(5)).toBe(250);
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.getItemOffset(8)).toBe(-100);
+        expect(controller.getItemOffset(14)).toBe(200);
+    });
+
+    it('Should return the exact item offset relative to the viewport start (Window viewport, horizontalLtr).', async () => {
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 40 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor each={items} strategy={strategy} orientation="horizontalLtr" ref={controller}>
+                    {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.getItemOffset(0)).toBe(0);
+        expect(controller.getItemOffset(5)).toBe(250);
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.getItemOffset(8)).toBe(-100);
+        expect(controller.getItemOffset(14)).toBe(200);
+    });
+
+    it('Should return the exact item offset relative to the viewport start (Window viewport, horizontalRtl).', async () => {
+        document.documentElement.dir = 'rtl';
+        const strategy = new _EstimatedRecordSizeStrategy({ estimatedSize: 50, bufferPx: 100, recordLength: 1 });
+        const items = Array.from({ length: 40 }, (_, i) => i);
+        let controller!: VirtualScrollViewportController;
+
+        render(
+            () => (
+                <VirtualFor
+                    each={items}
+                    strategy={strategy}
+                    orientation="horizontalRtl"
+                    ref={controller}
+                    containerSetup={(container, expander) => {
+                        container.style.display = 'flex';
+                        container.style.flexDirection = 'row';
+                        container.style.justifyContent = 'flex-start';
+                        container.style.flexShrink = '0';
+                        expander.style.flexShrink = '0';
+                    }}
+                >
+                    {(item) => <div style={{ width: '50px', height: '100px' }}>{item}</div>}
+                </VirtualFor>
+            ),
+            document.body.appendChild(document.createElement('div'))
+        );
+
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.getItemOffset(0)).toBe(0);
+        expect(controller.getItemOffset(5)).toBe(250);
+
+        controller.scrollToOffset(500);
+        await Awaiter.afterAnimationFrame();
+        await Awaiter.afterAnimationFrame();
+
+        expect(controller.getItemOffset(8)).toBe(-100);
+        expect(controller.getItemOffset(14)).toBe(200);
     });
 });

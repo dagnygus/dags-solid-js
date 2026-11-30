@@ -52,6 +52,8 @@ let _measureRequested = false; //Pending or looping;
 let _measureExecuting = false; //Looping;
 let _concurrentRequested = false; //Pending message or looping via message loop;
 
+let _startTime = 0; //Concurrent scheduler loop start time;
+
 let _rafRafId: number | undefined = undefined; //Animation frame scheduler raf id.
 let _asyncRafId: number | undefined = undefined; //Async scheduler animation frame id.
 let _asyncTimerId: number  | undefined = undefined; //Async scheduler timer id.
@@ -101,7 +103,8 @@ if (!__IS_SERVER__) {
     function flushImmediateAndConcurrent(): void {
         let yielded = false;
         try {
-            yielded = _doMWork(_getTime())
+            _startTime = _getTime();
+            yielded = _doMWork();
         } finally {
             if (yielded) {
                 _postMessage();
@@ -459,7 +462,8 @@ export function _cancelTask(task: _Task, runCleanup?: boolean): void {
     }
 }
 
-function _doMWork(startTime: number): boolean {
+const _doMWork = batch.bind(null, () => {
+    const startTime = _startTime;
     let task = _dequeue(_immediateTaskQueue) || _dequeue(_concurrentTaskQueue);
     let yielded = false;
     while (task) {
@@ -480,7 +484,7 @@ function _doMWork(startTime: number): boolean {
         }
     }
     return yielded;
-}
+}) as any as () => boolean;
 
 /** @internal */
 export function _createTaskObject(callback: () => (() => void) | void, cleanup?: (() => void) | void, owner?: any): _Task {

@@ -1,5 +1,5 @@
 import { page } from "vitest/browser";
-import { useVirtualScroll, UseVirtualScrollOptions, VirtualFor, VirtualScrollAttachOptions, VirtualScrollOrientation, VirtualScrollStrategy, VirtualScrollViewport } from "./virtual-scroll";
+import { ScrollToIndexOptions, useVirtualScroll, UseVirtualScrollOptions, VirtualFor, VirtualScrollAttachOptions, VirtualScrollOrientation, VirtualScrollStrategy, VirtualScrollViewport } from "./virtual-scroll";
 import { Accessor, createRoot, createSignal, JSX, Setter, sharedConfig, createEffect, onMount } from "solid-js";
 import { createStore, produce, unwrap } from "solid-js/store";
 import { MountableElement, render as solidRender } from "solid-js/web"
@@ -66,6 +66,30 @@ class TestVirtualScrollStrategy implements VirtualScrollStrategy {
         this.setRenderCount = setRenderCount;
         this.setRenderOffset = setRenderOffset;
         this.setContentSize = setContentSize;
+    }
+
+    fullyScrollable = false;
+
+    scrollToOffset(offset: number, behavior?: ScrollBehavior): void {
+        throw new Error("Method not implemented.");
+    }
+    scrollByOffset(delta: number, behavior?: ScrollBehavior): void {
+        throw new Error("Method not implemented.");
+    }
+    scrollToIndex(index: number, behavior?: ScrollToIndexOptions): void {
+        throw new Error("Method not implemented.");
+    }
+    scrollToStart(behavior?: ScrollBehavior): void {
+        throw new Error("Method not implemented.");
+    }
+    scrollToEnd(behavior?: ScrollBehavior): void {
+        throw new Error("Method not implemented.");
+    }
+    getItemOffset(index: number): number | undefined {
+        throw new Error("Method not implemented.");
+    }
+    isIndexReachable(index: number): boolean {
+        throw new Error("Method not implemented.");
     }
 
     public get startIndex() { return this._getStartIndex(); };
@@ -274,6 +298,14 @@ describe('useVirtualScroll()', () => {
                 onDataLengthChanged() {},
                 onDomContentChanged() {},
                 onDomContentResized() {},
+                fullyScrollable: false,
+                getItemOffset() {},
+                isIndexReachable() { return false; },
+                scrollByOffset() {},
+                scrollToEnd() {},
+                scrollToIndex() {},
+                scrollToOffset() {},
+                scrollToStart() {},
             }
 
             if (deletedKey) {
@@ -295,6 +327,13 @@ describe('useVirtualScroll()', () => {
         expect(() => inRoot(() => useVirtualScroll(getOptions('renderCount')))).toThrow(errorMessage);
         expect(() => inRoot(() => useVirtualScroll(getOptions('renderOffset')))).toThrow(errorMessage);
         expect(() => inRoot(() => useVirtualScroll(getOptions('contentSize')))).toThrow(errorMessage);
+        expect(() => inRoot(() => useVirtualScroll(getOptions('fullyScrollable')))).toThrow(errorMessage);
+        expect(() => inRoot(() => useVirtualScroll(getOptions('isIndexReachable')))).toThrow(errorMessage);
+        expect(() => inRoot(() => useVirtualScroll(getOptions('scrollByOffset')))).toThrow(errorMessage);
+        expect(() => inRoot(() => useVirtualScroll(getOptions('scrollToEnd')))).toThrow(errorMessage);
+        expect(() => inRoot(() => useVirtualScroll(getOptions('scrollToIndex')))).toThrow(errorMessage);
+        expect(() => inRoot(() => useVirtualScroll(getOptions('scrollToOffset')))).toThrow(errorMessage);
+        expect(() => inRoot(() => useVirtualScroll(getOptions('scrollToStart')))).toThrow(errorMessage);
 
         expect(() => inRoot(() => useVirtualScroll(getOptions(undefined)))).not.toThrow(errorMessage);
     });
@@ -424,13 +463,33 @@ describe('useVirtualScroll()', () => {
 
     it('Should throw an error if the \'containerRef\' has not been used during initialization', () => {
         const errorMessage = 'useVirtualScroll().containerRef: The containerRef callback must be attached to a JSX element!'
+        const container = document.body.appendChild(document.createElement('div'));
 
         expect(() => inRoot(() => useVirtualScroll({ data: [], strategy: new TestVirtualScrollStrategy }))).toThrow(errorMessage);
 
         expect(() => inRoot(() => {
             const virtual = useVirtualScroll({ data: [], strategy: new TestVirtualScrollStrategy() });
-            virtual.containerRef(document.body);
+            virtual.containerRef(container);
         })).not.toThrow();
+    });
+
+    it('Should throw an error when containerRef is called with document.body or document.documentElement.', () => {
+        const strategy = new TestVirtualScrollStrategy();
+        const expectedMessage =
+            'useVirtualScroll(): Using document.body or document.documentElement as the virtual scroll container is not supported. ' +
+            'Wrap the virtualized items in a dedicated container element (e.g., <div> or <ul>).';
+
+        try {
+            inRoot(() => {
+                const res = useVirtualScroll({
+                    strategy,
+                    data: [],
+                });
+                expect(() => res.containerRef(document.body)).toThrow(expectedMessage);
+                expect(() => res.containerRef(document.documentElement)).toThrow(expectedMessage);
+            });
+        } catch {}
+
     });
 
     it('Should attach strategy during initialization and detach during cleanup', () => {
@@ -1117,15 +1176,23 @@ describe('<VirtualFor>', () => {
 
         function getStrategy<T extends keyof VirtualScrollStrategy>(deletedKey?: T): VirtualScrollStrategy {
             const strategy: VirtualScrollStrategy = {
-                startIndex: 0,
+                contentSize: 0,
                 renderCount: 0,
                 renderOffset: 0,
-                contentSize: 0,
+                startIndex: 0,
                 attach() {},
                 detach() {},
                 onDataLengthChanged() {},
                 onDomContentChanged() {},
                 onDomContentResized() {},
+                fullyScrollable: false,
+                getItemOffset() {},
+                isIndexReachable() { return false; },
+                scrollByOffset() {},
+                scrollToEnd() {},
+                scrollToIndex() {},
+                scrollToOffset() {},
+                scrollToStart() {},
             }
 
             if (deletedKey) {
@@ -1155,6 +1222,14 @@ describe('<VirtualFor>', () => {
         expect(() => renderWithStrategy(getStrategy('onDataLengthChanged'))).toThrow(errorMessage2);
         expect(() => renderWithStrategy(getStrategy('onDomContentChanged'))).toThrow(errorMessage2);
         expect(() => renderWithStrategy(getStrategy('onDomContentResized'))).toThrow(errorMessage2);
+        expect(() => renderWithStrategy(getStrategy('fullyScrollable'))).toThrow(errorMessage2);
+        expect(() => renderWithStrategy(getStrategy('getItemOffset'))).toThrow(errorMessage2);
+        expect(() => renderWithStrategy(getStrategy('isIndexReachable'))).toThrow(errorMessage2);
+        expect(() => renderWithStrategy(getStrategy('scrollByOffset'))).toThrow(errorMessage2);
+        expect(() => renderWithStrategy(getStrategy('scrollToEnd'))).toThrow(errorMessage2);
+        expect(() => renderWithStrategy(getStrategy('scrollToIndex'))).toThrow(errorMessage2);
+        expect(() => renderWithStrategy(getStrategy('scrollToOffset'))).toThrow(errorMessage2);
+        expect(() => renderWithStrategy(getStrategy('scrollToStart'))).toThrow(errorMessage2);
 
         expect(() => renderWithStrategy(getStrategy())).not.toThrow();
     });

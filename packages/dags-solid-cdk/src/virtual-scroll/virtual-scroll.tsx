@@ -2,7 +2,7 @@ import { Accessor, createContext, createEffect, createRenderEffect, createSignal
 import { createStore, reconcile } from "solid-js/store";
 import { _cancelTask, _createTaskObject, _scheduleAnimationFrameTask, _scheduleAsapTask } from "../internals/schedulers";
 import { Dynamic, isDev } from "solid-js/web";
-import { _assertIsArray, _assertIsElement, _assertIsFalsy, _assertIsFunction, _assertIsInOwningContext, _assertIsNotInHydrationContext, _assertIsObjectExcludingArray, _assertIsOneOf, _assertIsOptionalFunction, _assertIsOptionalString, _assertIsString, _assertIsTruthy } from "../internals/common-assertions";
+import { _assertIsArray, _assertIsElement, _assertIsFalsy, _assertIsFunction, _assertIsInOwningContext, _assertIsNotInHydrationContext, _assertIsObjectExcludingArray, _assertIsOneOf, _assertIsOptionalFunction, _assertIsOptionalString, _assertIsString, _assertIsTrue, _assertIsTruthy } from "../internals/common-assertions";
 
 export type VirtualScrollOrientation = 'verticalTtb' | 'verticalBtt' | 'horizontalRtl' | 'horizontalLtr';
 
@@ -13,6 +13,22 @@ export type VirtualScrollOrientation = 'verticalTtb' | 'verticalBtt' | 'horizont
  * scroll orientation, and optional server-side or container layout behavior.
  */
 export interface VirtualForProps<T extends readonly any[],  U extends JSX.Element, V extends JSX.Element> {
+
+    /**
+     * A reference or callback function that receives the {@link VirtualScrollViewportController}
+     * instance once the virtual scroll container is mounted, enabling imperative scrolling
+     * (e.g. {@link VirtualScrollViewportController.scrollToIndex}) and item position queries.
+     *
+     * @example
+     * ```tsx
+     * let controller!: VirtualScrollViewportController;
+     *
+     * <VirtualFor each={items()} strategy={strategy} ref={controller}>
+     *   {(item) => <div>{item}</div>}
+     * </VirtualFor>
+     * ```
+     */
+    ref?: VirtualScrollViewportController | ((controller: VirtualScrollViewportController) => void);
 
     /**
      * The array of items to virtualize and render.
@@ -101,6 +117,9 @@ export interface VirtualScrollAttachOptions {
     /**
      * The container element whose child elements represent the rendered
      * virtualized items.
+     * 
+     * @remarks
+     * Must not be `document.body` or `document.documentElement`.
      */
     container: Element;
 
@@ -131,6 +150,125 @@ export interface VirtualScrollAttachOptions {
 }
 
 /**
+ * Specifies how an item should be aligned within the viewport when scrolling to its index.
+ *
+ * - `'start'`: Aligns the start edge of the item with the start edge of the viewport.
+ * - `'center'`: Centers the item within the viewport.
+ * - `'end'`: Aligns the end edge of the item with the end edge of the viewport.
+ * - `'auto'`: Scrolls the minimum distance required to bring the item into view. Does nothing if the item is already fully visible.
+ */
+export type ScrollAlignment = 'start' | 'center' | 'end' | 'auto';
+
+/**
+ * Configuration options for {@link VirtualScrollViewportController.scrollToIndex}.
+ */
+export interface ScrollToIndexOptions {
+    /**
+     * Defines how the target item is aligned inside the viewport.
+     *
+     * @defaultValue `'start'`
+     */
+    align?: ScrollAlignment;
+
+    /**
+     * Controls whether the scroll happens instantaneously or smoothly.
+     *
+     * @defaultValue `'auto'`
+     */
+    behavior?: ScrollBehavior;
+
+    /**
+     * Additional pixel offset applied to the calculated scroll target.
+     * Useful for compensating for sticky headers or fixed overlays.
+     *
+     * @defaultValue `0`
+     */
+    offset?: number;
+}
+
+/**
+ * Provides imperative scrolling and item-position querying capabilities for a virtualized scroll container.
+ */
+export interface VirtualScrollViewportController {
+    /**
+     * Indicates whether the strategy can deterministically calculate offsets and scroll directly
+     * to any arbitrary index across the entire dataset.
+     *
+     * - `true`: All items have known or computable positions (e.g., fixed-size strategies);
+     *   {@link scrollToIndex} and {@link scrollToEnd} work for any valid index.
+     * - `false`: Item sizes are measured dynamically on render (e.g., estimated-size strategies);
+     *   {@link scrollToIndex} and {@link scrollToEnd} only operate on currently reachable (rendered) items.
+     */
+    readonly fullyScrollable: boolean;
+
+    /**
+     * Scrolls the viewport to an absolute offset in pixels along the main scroll axis,
+     * measured from the start edge of the scroll axis (orientation-aware).
+     *
+     * @param offset - Target scroll offset in pixels.
+     * @param behavior - Optional scroll animation behavior (`'auto'`, `'instant'`, or `'smooth'`).
+     */
+    scrollToOffset(offset: number, behavior?: ScrollBehavior): void;
+
+    /**
+     * Scrolls the viewport by a relative pixel delta along the main scroll axis
+     * (positive values scroll forward toward the end; negative values scroll backward toward the start).
+     *
+     * @param delta - Relative scroll distance in pixels.
+     * @param behavior - Optional scroll animation behavior (`'auto'`, `'instant'`, or `'smooth'`).
+     */
+    scrollByOffset(delta: number, behavior?: ScrollBehavior): void;
+
+    /**
+     * Scrolls the viewport to bring the item at the specified data index into view.
+     *
+     * @remarks
+     * When {@link fullyScrollable} is `false`, calling this method with an index for which
+     * {@link isIndexReachable} returns `false` is a no-op (and logs an error in development mode).
+     *
+     * @param index - Zero-based index of the target item in the dataset.
+     * @param options - Optional alignment, scroll behavior, and pixel offset adjustments.
+     */
+    scrollToIndex(index: number, options?: ScrollToIndexOptions): void;
+
+    /**
+     * Scrolls the viewport to the very beginning of the scroll axis (offset `0`).
+     *
+     * @param behavior - Optional scroll animation behavior (`'auto'`, `'instant'`, or `'smooth'`).
+     */
+    scrollToStart(behavior?: ScrollBehavior): void;
+
+    /**
+     * Scrolls the viewport to the very end of the virtualized content.
+     *
+     * @remarks
+     * When {@link fullyScrollable} is `false`, this method only succeeds if the end of the dataset
+     * is currently rendered; otherwise it is a no-op (and logs an error in development mode).
+     *
+     * @param behavior - Optional scroll animation behavior (`'auto'`, `'instant'`, or `'smooth'`).
+     */
+    scrollToEnd(behavior?: ScrollBehavior): void;
+
+    /**
+     * Returns the pixel offset of the item at the specified index relative to the start of the
+     * scrollable viewport, or `undefined` if the index is out of bounds or not currently reachable.
+     *
+     * @param index - Zero-based index of the target item in the dataset.
+     * @returns The item's start offset in pixels, or `undefined` if unavailable.
+     */
+    getItemOffset(index: number): number | undefined;
+
+    /**
+     * Checks whether the item at the specified index can currently be queried via {@link getItemOffset}
+     * and targeted via {@link scrollToIndex}.
+     *
+     * @param index - Zero-based index of the target item in the dataset.
+     * @returns `true` if the item is valid and reachable; otherwise `false`.
+     */
+    isIndexReachable(index: number): boolean;
+}
+
+/**
  * Defines the contract for a virtualization strategy used by {@link useVirtualScroll}
  * and {@link VirtualFor}.
  *
@@ -139,7 +277,7 @@ export interface VirtualScrollAttachOptions {
  * It exposes reactive state describing the visible window and total scrollable
  * content size, and reacts to lifecycle, data length, and DOM content changes.
  */
-export interface VirtualScrollStrategy {
+export interface VirtualScrollStrategy extends VirtualScrollViewportController {
 
     /**
      * The zero-based index of the first item that should currently be rendered.
@@ -181,7 +319,14 @@ export interface VirtualScrollStrategy {
      *
      * Invoked once after the container element has mounted to the DOM.
      *
+     * @remarks
+     * The `container` option must be a dedicated wrapper element and must not be
+     * `document.body` or `document.documentElement`.
+     *
      * @param options Configuration and DOM references required by the strategy.
+     *
+     * @throws {Error} In development mode, if the strategy is already attached or if
+     * `options.container` is `document.body` or `document.documentElement`.
      */
     attach(options: VirtualScrollAttachOptions): void;
 
@@ -331,8 +476,13 @@ export interface UseVirtualScrollResult<T> {
      * Binds the container element for mutation observation and strategy
      * attachment when the owning component mounts.
      *
+     * @remarks
+     * The container element must be a dedicated wrapper element and must not be
+     * `document.body` or `document.documentElement`.
+     *
      * @param element The container DOM element.
      * @throws `Error` when `element` is not an {@link Element} instance.
+     * @throws `Error` when `element` is `document.body` or `document.documentElement`.
      * @throws `Error` when the ref callback is invoked more than once.
      */
     containerRef: (element: ElementCSSInlineStyle) => void;
@@ -365,11 +515,19 @@ function _assertIsVirtualScrollStrategy(target: any, errorMessagePrefix: string)
         typeof target.renderCount === 'number' &&
         typeof target.renderOffset === 'number' &&
         typeof target.contentSize === 'number' &&
+        typeof target.fullyScrollable === 'boolean' &&
         typeof target.attach === 'function' &&
         typeof target.detach === 'function' &&
         typeof target.onDataLengthChanged === 'function' &&
         typeof target.onDomContentChanged === 'function' &&
-        typeof target.onDomContentResized === 'function'
+        typeof target.onDomContentResized === 'function' &&
+        typeof target.scrollToOffset === 'function' &&
+        typeof target.scrollByOffset === 'function' &&
+        typeof target.scrollToIndex === 'function' &&
+        typeof target.scrollToStart === 'function' &&
+        typeof target.scrollToEnd === 'function' &&
+        typeof target.getItemOffset === 'function' &&
+        typeof target.isIndexReachable === 'function'
     ) { return true; }
 
     throw new Error(`${errorMessagePrefix}: Invalid argument. The \'strategy\' property has an invalid shape.`)
@@ -609,7 +767,11 @@ export function useVirtualScroll<T>(options: UseVirtualScrollOptions<T>): UseVir
             ) && _assertIsTruthy(
                 el.style,
                 'useVirtualScroll().containerRef: Invalid element! Expected an element supporting inline styles (such as HTMLElement or SVGElement).'
-            )
+            ) && _assertIsTrue(
+                el !== document.body && el !== document.documentElement,
+                'useVirtualScroll(): Using document.body or document.documentElement as the virtual scroll container is not supported. ' +
+                'Wrap the virtualized items in a dedicated container element (e.g., <div> or <ul>).'
+            );
 
             container = el as any;
         }
@@ -717,6 +879,24 @@ export function VirtualFor<T extends readonly any[], U extends JSX.Element, V ex
         onCleanup(() => _cancelTask(task));
     }
 
+    onMount(() => {
+        if (typeof props.ref === 'function') {
+            const strategy = props.strategy
+            const controller: VirtualScrollViewportController = {
+                get fullyScrollable() { return strategy.fullyScrollable; },
+                getItemOffset: strategy.getItemOffset.bind(strategy),
+                isIndexReachable: strategy.isIndexReachable.bind(strategy),
+                scrollByOffset: strategy.scrollByOffset.bind(strategy),
+                scrollToEnd: strategy.scrollToEnd.bind(strategy),
+                scrollToIndex: strategy.scrollToIndex.bind(strategy),
+                scrollToOffset: strategy.scrollToOffset.bind(strategy),
+                scrollToStart: strategy.scrollToStart.bind(strategy)
+            };
+
+            props.ref(controller);
+        }
+    });
+
     return (
         <Show when={show()} fallback={props.serverFallback}>
             <_VirtualFor {...props}></_VirtualFor>
@@ -737,6 +917,7 @@ function _VirtualFor<T extends readonly any[], U extends JSX.Element, V extends 
         } else {
             container.style.display = 'flex';
             container.style.flexShrink = '0'
+            container.style.contain = 'content';
             expander.style.flexShrink = '0';
             if (orientation === 'verticalTtb') {
                 container.style.flexDirection = 'column';
