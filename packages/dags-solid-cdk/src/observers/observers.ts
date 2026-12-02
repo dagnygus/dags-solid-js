@@ -775,7 +775,7 @@ export function disableShadowDomScanning(): void {
  * @see {@link disableShadowDomScanning}
  * @see {@link observeBatchedMutations}
  */
-export function observerMutations(element: Element): Accessor<readonly CdkMutationRecord[] | null>;
+export function observeMutations(element: Element): Accessor<readonly CdkMutationRecord[] | null>;
  /**
  * Creates a reactive accessor that observes mutations affecting the provided
  * document and its DOM content.
@@ -815,7 +815,7 @@ export function observerMutations(element: Element): Accessor<readonly CdkMutati
  * @see {@link disableShadowDomScanning}
  * @see {@link observeBatchedMutations}
  */
-export function observerMutations(document: Document): Accessor<readonly CdkMutationRecord[] | null>;
+export function observeMutations(document: Document): Accessor<readonly CdkMutationRecord[] | null>;
 /**
  * Creates a reactive accessor that observes mutations affecting the provided
  * element and its descendants.
@@ -861,7 +861,7 @@ export function observerMutations(document: Document): Accessor<readonly CdkMuta
  * @see {@link disableShadowDomScanning}
  * @see {@link observeBatchedMutations}
  */
-export function observerMutations(elementGetter: () => Element): Accessor<readonly CdkMutationRecord[] | null>;
+export function observeMutations(elementGetter: () => Element): Accessor<readonly CdkMutationRecord[] | null>;
 /**
  * Creates a reactive accessor that observes mutations affecting the provided
  * element and its descendants.
@@ -906,10 +906,10 @@ export function observerMutations(elementGetter: () => Element): Accessor<readon
  * @see {@link disableShadowDomScanning}
  * @see {@link observeBatchedMutations}
  */
-export function observerMutations(target: Document | Element | (() => Element)): Accessor<readonly CdkMutationRecord[] | null>;
+export function observeMutations(target: Document | Element | (() => Element)): Accessor<readonly CdkMutationRecord[] | null>;
 /** @internal */
-export function observerMutations(target: Document | Element | (() => any), caller?: Function): Accessor<CdkMutationRecord[] | null>;
-export function observerMutations(target: Document | Element | (() => any), caller: Function = observerMutations): Accessor<readonly CdkMutationRecord[] | null> {
+export function observeMutations(target: Document | Element | (() => any), caller?: Function): Accessor<CdkMutationRecord[] | null>;
+export function observeMutations(target: Document | Element | (() => any), caller: Function = observeMutations): Accessor<readonly CdkMutationRecord[] | null> {
     if (__IS_SERVER__) { return () => null; }
     isDev && _assertValidObservationTarget(target, true, false, caller) && _assertIsInOwningContext(caller);
     
@@ -1052,7 +1052,7 @@ export function observeBatchedMutations(elementGetter: () => Element): Accessor<
 export function observeBatchedMutations(target: Document | Element | (() => Element)): Accessor<CdkBatchedMutationRecord | null>;
 export function observeBatchedMutations(target: Document | Element | (() => any)): Accessor<CdkBatchedMutationRecord | null> {
     if (__IS_SERVER__) { return () => null; }
-    const recordsSource = observerMutations(target, observeBatchedMutations)
+    const recordsSource = observeMutations(target, observeBatchedMutations)
     
     return createMemo(() => {
         const records = recordsSource();

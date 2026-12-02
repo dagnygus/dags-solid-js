@@ -1,7 +1,7 @@
 import { Accessor, createRoot, createSignal, getOwner, onCleanup } from "solid-js";
 import { createAnimationFrameEffect, createAsapRenderEffect, createLazyMemo } from "../../signals/signals";
 import { PositionStrategy } from "../overlay";
-import { observeResizing, observerMutations } from "../../observers/observers";
+import { observeResizing, observeMutations } from "../../observers/observers";
 import { normalizePassiveListenerOptions } from "../../platform/platform";
 import { isDev } from "solid-js/web";
 import { _assertIsElement, _assertIsFiniteNumber, _assertIsFunction, _assertIsNotNaN, _assertIsNumber, _assertIsObjectExcludingArray, _assertIsOneOf, _assertIsOptionalBoolean, _assertIsOptionalFiniteNumber, _assertIsOptionalFunction, _assertIsOptionalNotNaN, _assertIsOptionalString, _assertIsTrue } from "../../internals/common-assertions";
@@ -661,7 +661,7 @@ export function connectedEdgesPositionStrategy(config: ConnectedEdgesStrategyCon
         const [getViewportHeight, setViewportHeight] = createSignal(window.innerHeight);
         const [scrolled, notifyScroll] = createSignal<void>(undefined, { equals: () => false });
         const overlayResize = observeResizing(overlayElement);
-        const docMutationRecord = observerMutations(document);
+        const docMutationRecord = observeMutations(document);
         let currentTarget: Element | null = null;
         let targetResizeDisposer: (() => void) | null = null;
         let targetResize: Accessor<ResizeObserverEntry | null> | null = null;

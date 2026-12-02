@@ -22,7 +22,7 @@ interface _Viewport {
 
 export interface VirtualScrollStrategyBaseOptions {
     bufferPx: number;
-    recordLength: number;
+    expectedRecordLength: number;
 }
 
 export interface EstimatedRecordSizeStrategyOptions extends VirtualScrollStrategyBaseOptions {
@@ -173,13 +173,13 @@ function _assertOnDataLengthChangedArgumentIsCorrect(dataLength: number): true {
     return (
         _assertIsNumber(
             dataLength,
-            'VirtualScrollStrategy.onDomContentChanged(): Invalid argument! Expected a number.'
+            'VirtualScrollStrategy.onDataLengthChanged(): Invalid argument! Expected a number.'
         ) && _assertIsNotNaN(
             dataLength,
-            'VirtualScrollStrategy.onDomContentChanged(): Invalid argument! NaN is not supported.'
+            'VirtualScrollStrategy.onDataLengthChanged(): Invalid argument! NaN is not supported.'
         ) && _assertIsFiniteNumber(
             dataLength,
-            'VirtualScrollStrategy.onDomContentChanged(): Invalid argument! Infinite numbers are not supported.'
+            'VirtualScrollStrategy.onDataLengthChanged(): Invalid argument! Infinite numbers are not supported.'
         )
     );
 }
@@ -853,7 +853,7 @@ export class _EstimatedRecordSizeStrategy implements VirtualScrollStrategy {
 
         if (getOwner()) {
             createRenderEffect(() => {
-                let recordLength = options.recordLength;
+                let recordLength = options.expectedRecordLength;
                 let bufferPx = options.bufferPx;
                 let includeEndOffset = options.includeEndOffset;
 
@@ -880,7 +880,7 @@ export class _EstimatedRecordSizeStrategy implements VirtualScrollStrategy {
                     'estimatedRecordSizeStrategy({ includeEndOffset }): Invalid argument! Expected the \'includeEndOffset\' property to be a boolean or nothing.'
                 );
 
-                recordLength = Math.max(1, Math.trunc(options.recordLength));
+                recordLength = Math.max(1, Math.trunc(options.expectedRecordLength));
                 bufferPx = Math.max(100, Math.trunc(options.bufferPx));
                 includeEndOffset = includeEndOffset || false;
 
@@ -908,7 +908,7 @@ export class _EstimatedRecordSizeStrategy implements VirtualScrollStrategy {
                 }
             });
         } else {
-            this._recordLength = Math.max(1, Math.trunc(options.recordLength));
+            this._recordLength = Math.max(1, Math.trunc(options.expectedRecordLength));
             this._bufferPx = Math.max(100, Math.trunc(options.bufferPx));
             this._includeEndOffset = Boolean(options.includeEndOffset);
         }
@@ -931,7 +931,7 @@ export class _EstimatedRecordSizeStrategy implements VirtualScrollStrategy {
     attach(options: VirtualScrollAttachOptions): void {
         isDev && _assertIsFalsy(
             this._viewport,
-            'VirtualScrollStrategy.attach(): The strategy can only by attached once!'
+            'VirtualScrollStrategy.attach(): The strategy can only be attached once!'
         ) && _assertAttachArgumentsAreCorrect(options);
         
         const { viewport, container, orientation, dataLength, elementFilter } = options;
@@ -972,6 +972,7 @@ export class _EstimatedRecordSizeStrategy implements VirtualScrollStrategy {
     }
 
     detach(): void {
+        if (this._viewport == null) { return; }
         this._sizes.length = 0;
         this._ignoredScrollOffset = -1;
         this._viewport.dispose();
@@ -1067,32 +1068,35 @@ export class _EstimatedRecordSizeStrategy implements VirtualScrollStrategy {
 
         const child = this._getRenderedChild(index);
         if (!child) {
-            isDev && console.error(
-                `EstimatedRecordSizeStrategy.scrollToIndex(${index}): Index is out of bounds or not currently reachable.`
-            );
+            if (isDev) {
+                if (index < 0 || index >= this._dataLength) {
+                    console.error(`VirtualScrollViewportController.scrollToIndex(${index}): Index is out of bounds.`);
+                } else {
+                    console.error(`VirtualScrollViewportController.scrollToIndex(${index}): Index is currently not reachable.`);
+                }
+            }
             return;
         }
 
         const childRect = child.getBoundingClientRect();
-        const containerRect = this._container.getBoundingClientRect();
-        let itemStart: number;
+        let itemOffset: number;
         let itemSize: number;
 
         switch (this._orientation) {
             case 'verticalTtb':
-                itemStart = childRect.top - containerRect.top;
+                itemOffset = childRect.top - this._viewport.getTop();
                 itemSize = childRect.height;
                 break;
             case 'verticalBtt':
-                itemStart = containerRect.bottom - childRect.bottom;
+                itemOffset = this._viewport.getBottom() - childRect.bottom;
                 itemSize = childRect.height;
                 break;
             case 'horizontalLtr':
-                itemStart = childRect.left - containerRect.left;
+                itemOffset = childRect.left - this._viewport.getLeft();
                 itemSize = childRect.width;
                 break;
             case 'horizontalRtl':
-                itemStart = containerRect.right - childRect.right;
+                itemOffset = this._viewport.getRight() - childRect.right;
                 itemSize = childRect.width;
                 break;
         }
@@ -1101,54 +1105,90 @@ export class _EstimatedRecordSizeStrategy implements VirtualScrollStrategy {
         const behavior = options?.behavior;
         const extraOffset = options?.offset ?? 0;
         const viewportSize = this._viewport.getViewportSize();
-        let targetOffset = itemStart;
+        let delta: number;
 
         switch (align) {
             case 'start':
-                targetOffset = itemStart;
+                delta = itemOffset;
                 break;
             case 'center':
-                targetOffset = itemStart - (viewportSize - itemSize) / 2;
+                delta = itemOffset - (viewportSize - itemSize) / 2;
                 break;
             case 'end':
-                targetOffset = itemStart - (viewportSize - itemSize);
+                delta = itemOffset - (viewportSize - itemSize);
                 break;
-            case 'auto': {
-                const currentScroll = this._viewport.getScrollOffset();
-                const itemEnd = itemStart + itemSize;
-                if (itemStart < currentScroll) {
-                    targetOffset = itemStart;
-                } else if (itemEnd > currentScroll + viewportSize) {
-                    targetOffset = itemEnd - viewportSize;
+            case 'auto':
+                if (itemOffset < 0) {
+                    delta = itemOffset;
+                } else if (itemOffset + itemSize > viewportSize) {
+                    delta = itemOffset + itemSize - viewportSize;
                 } else {
-                    targetOffset = currentScroll;
+                    delta = 0;
                 }
                 break;
-            }
         }
 
-        this._viewport.scrollToOffset(Math.max(0, targetOffset + extraOffset), behavior);
+        this._viewport.scrollByOffset(delta + extraOffset, behavior);
     }
 
     scrollToStart(behavior?: ScrollBehavior): void {
-        isDev &&_assertScrollBehaviorIsValid(this.scrollToStart, behavior);
-        this._viewport?.scrollToOffset(0, behavior);
+        isDev && _assertScrollBehaviorIsValid(this.scrollToStart, behavior);
+        if (this._viewport == null) { return; }
+
+        const containerRect = this._container.getBoundingClientRect();
+        let delta: number;
+
+        switch (this._orientation) {
+            case 'verticalTtb':
+                delta = containerRect.top - this._viewport.getTop();
+                break;
+            case 'verticalBtt':
+                delta = this._viewport.getBottom() - containerRect.bottom;
+                break;
+            case 'horizontalLtr':
+                delta = containerRect.left - this._viewport.getLeft();
+                break;
+            case 'horizontalRtl':
+                delta = this._viewport.getRight() - containerRect.right;
+                break;
+        }
+
+        this._viewport.scrollByOffset(delta, behavior);
     }
 
     scrollToEnd(behavior?: ScrollBehavior): void {
-        isDev &&_assertScrollBehaviorIsValid(this.scrollToEnd, behavior);
+        isDev && _assertScrollBehaviorIsValid(this.scrollToEnd, behavior);
         if (this._viewport == null) { return; }
         const startIndex = untrack(this._startIndex);
         const renderCount = untrack(this._renderCount);
 
         if (startIndex + renderCount < this._dataLength) {
             isDev && console.error(
-                'EstimatedRecordSizeStrategy.scrollToEnd(): Cannot scroll to the end because the end of the list is not currently rendered.'
+                'VirtualScrollViewportController.scrollToEnd(): Cannot scroll to the end because the end of the list is not currently rendered.'
             );
             return;
         }
 
-        this._viewport.scrollToOffset(untrack(this._contentSize), behavior);
+        const containerRect = this._container.getBoundingClientRect();
+        const viewportSize = this._viewport.getViewportSize();
+        let delta: number;
+
+        switch (this._orientation) {
+            case 'verticalTtb':
+                delta = (containerRect.bottom - this._viewport.getTop()) - viewportSize;
+                break;
+            case 'verticalBtt':
+                delta = (this._viewport.getBottom() - containerRect.top) - viewportSize;
+                break;
+            case 'horizontalLtr':
+                delta = (containerRect.right - this._viewport.getLeft()) - viewportSize;
+                break;
+            case 'horizontalRtl':
+                delta = (this._viewport.getRight() - containerRect.left) - viewportSize;
+                break;
+        }
+
+        this._viewport.scrollByOffset(delta, behavior);
     }
 
     getItemOffset(index: number): number | undefined {
@@ -1158,7 +1198,6 @@ export class _EstimatedRecordSizeStrategy implements VirtualScrollStrategy {
             return undefined;
         }
         const childRect = child.getBoundingClientRect();
-        // const containerRect = this._container.getBoundingClientRect();
 
         switch (this._orientation) {
             case 'verticalTtb':
@@ -1317,7 +1356,7 @@ export function estimatedItemSizeStrategy(estimatedSize: number, bufferPx: numbe
         'estimatedItemSizeStrategy(): Invalid third argument! Expected a boolean or nothing.'
     );;
 
-    return runWithOwner(null, () => new _EstimatedRecordSizeStrategy({ estimatedSize, bufferPx, recordLength: 1 }))!;
+    return runWithOwner(null, () => new _EstimatedRecordSizeStrategy({ estimatedSize, bufferPx, expectedRecordLength: 1 }))!;
 }
 
 export function estimatedRecordSizeStrategy(options: EstimatedRecordSizeStrategyOptions): VirtualScrollStrategy {
@@ -1354,16 +1393,16 @@ export function estimatedRecordSizeStrategy(options: EstimatedRecordSizeStrategy
                 'estimatedRecordSizeStrategy({ bufferPx }): Invalid argument! Infinite numbers are not supported.'
             );
             _assertIsNumber(
-                options.recordLength,
-                'estimatedRecordSizeStrategy({ recordLength }): Invalid argument! Expected the \'recordLength\' property to be a number.'
+                options.expectedRecordLength,
+                'estimatedRecordSizeStrategy({ expectedRecordLength }): Invalid argument! Expected the \'expectedRecordLength\' property to be a number.'
             );
             _assertIsNotNaN(
-                options.recordLength,
-                'estimatedRecordSizeStrategy({ recordLength }): Invalid argument! NaN is not supported.'
+                options.expectedRecordLength,
+                'estimatedRecordSizeStrategy({ expectedRecordLength }): Invalid argument! NaN is not supported.'
             );
             _assertIsFiniteNumber(
-                options.recordLength,
-                'estimatedRecordSizeStrategy({ recordLength }): Invalid argument! Infinite numbers are not supported.'
+                options.expectedRecordLength,
+                'estimatedRecordSizeStrategy({ expectedRecordLength }): Invalid argument! Infinite numbers are not supported.'
             );
             _assertIsOptionalBoolean(
                 untrack(() => options.includeEndOffset),
@@ -1377,13 +1416,13 @@ export function estimatedRecordSizeStrategy(options: EstimatedRecordSizeStrategy
 
 /** @internal */
 export class _FixedRecordSizeStrategy implements VirtualScrollStrategy {
-    private _fullyScrollable = true;
     private _viewport: _Viewport = null!;
     private _container: Element = null!;
     private _dataLength = 0;
     private _expectedRecordSize!: number;
     private _bufferPx!: number;
     private _recordLength!: number;
+    private _elementFilter: (element: Element) => boolean = null!;
     private _scrollOffset = 0;
     private _viewportWidth = 0;
     private _viewportHeight = 0;
@@ -1455,11 +1494,21 @@ export class _FixedRecordSizeStrategy implements VirtualScrollStrategy {
         }
     });
 
+    get fullyScrollable(): boolean { return true; };
+
+    get startIndex(): number { return this._startIndex(); }
+
+    get renderCount(): number { return this._renderCount(); }
+
+    get renderOffset(): number { return this._renderOffset(); }
+
+    get contentSize(): number { return this._contentSize(); }
+
     constructor(options: FixedRecordSizeStrategyOptions) {
         if (getOwner()) {
             createRenderEffect(() => {
                 let expectedRecordSize = options.expectedRecordSize;
-                let recordLength = options.recordLength;
+                let recordLength = options.expectedRecordLength;
                 let bufferPx = options.bufferPx;
 
                 isDev && _assertIsNumber(
@@ -1492,7 +1541,7 @@ export class _FixedRecordSizeStrategy implements VirtualScrollStrategy {
                 );
 
                 expectedRecordSize = Math.max(1, Math.trunc(options.expectedRecordSize));
-                recordLength = Math.max(1, Math.trunc(options.recordLength));
+                recordLength = Math.max(1, Math.trunc(options.expectedRecordLength));
                 bufferPx = Math.max(100, Math.trunc(options.bufferPx));
 
                 if (this._expectedRecordSize !== expectedRecordSize) {
@@ -1510,7 +1559,7 @@ export class _FixedRecordSizeStrategy implements VirtualScrollStrategy {
             });
         } else {
             this._expectedRecordSize = Math.max(1, Math.trunc(options.expectedRecordSize));
-            this._recordLength = Math.max(1, Math.trunc(options.recordLength));
+            this._recordLength = Math.max(1, Math.trunc(options.expectedRecordLength));
             this._bufferPx = Math.max(100, Math.trunc(options.bufferPx));
         }
 
@@ -1528,15 +1577,6 @@ export class _FixedRecordSizeStrategy implements VirtualScrollStrategy {
         this._contentSize = contentSize;
         this._setContentSize = setContentSize;
     }
-    get fullyScrollable(): boolean { return true; };
-
-    get startIndex(): number { return this._startIndex(); }
-
-    get renderCount(): number { return this._renderCount(); }
-
-    get renderOffset(): number { return this._renderOffset(); }
-
-    get contentSize(): number { return this._contentSize(); }
 
     attach(options: VirtualScrollAttachOptions): void {
         isDev && _assertIsFalsy(
@@ -1544,9 +1584,10 @@ export class _FixedRecordSizeStrategy implements VirtualScrollStrategy {
             'VirtualScrollStrategy.attach(): The strategy can only be attached once!'
         ) && _assertAttachArgumentsAreCorrect(options);
 
-        const { viewport, container, orientation, dataLength } = options;
+        const { viewport, container, orientation, dataLength, elementFilter } = options;
 
-        this._container = container;
+        this._container = isDev ? container : null!;
+        this._elementFilter = isDev ? (elementFilter || (() => true)): null!;
         this._dataLength = dataLength;
 
         this._viewport =
@@ -1563,9 +1604,11 @@ export class _FixedRecordSizeStrategy implements VirtualScrollStrategy {
     }
 
     detach(): void {
+        if (this._viewport == null) { return; }
         this._viewport.dispose();
         this._viewport = null!;
         this._container = null!;
+        this._elementFilter = null!;
         _cancelTask(this._updateTask);
         _cancelTask(this._scrollTask);
     }
@@ -1589,30 +1632,149 @@ export class _FixedRecordSizeStrategy implements VirtualScrollStrategy {
         }
     }
 
-    onDomContentChanged(): void { /* Noop */ }
+    onDomContentChanged(): void {
+        if (isDev && this._container) {
+            const children = this._container.children;
+            const elementFilter = this._elementFilter;
+            const expectedCount = untrack(this._renderCount);
+            let count = 0;
+            for (const child of children) {
+                if (elementFilter(child)) { count++ }
+            }
+
+            if (untrack(this._renderCount) !== count) {
+                throw new Error(`VirtualScrollStrategy.onDomContentChanged(): DOM mismatch! Expected ${expectedCount} rendered elements, got ${count}.`);
+            }
+        }
+    }
 
     onDomContentResized():  void { /* Noop */ }
 
     scrollToOffset(offset: number, behavior?: ScrollBehavior): void {
-        throw new Error("Method not implemented.");
+        isDev && _assertScrollArgumentsAreValid(this.scrollToOffset, offset, behavior);
+        if (this._viewport == null) { return; }
+
+        const maxScroll = Math.max(0, untrack(this._contentSize) - this._viewport.getViewportSize());
+        const clampedOffset = Math.max(0, Math.min(maxScroll, offset));
+
+        this._viewport.scrollToOffset(clampedOffset, behavior);
+        // if (behavior !== 'smooth') {
+        //     this._scrollOffset = this._viewport.getScrollOffset();
+        //     _scheduleAsapTask(this._updateTask);
+        // }
     }
+
     scrollByOffset(delta: number, behavior?: ScrollBehavior): void {
-        throw new Error("Method not implemented.");
+        isDev && _assertScrollArgumentsAreValid(this.scrollByOffset, delta, behavior);
+        if (this._viewport == null) { return; }
+
+        this._viewport.scrollByOffset(delta, behavior);
+        // if (behavior !== 'smooth') {
+        //     this._scrollOffset = this._viewport.getScrollOffset();
+        //     _scheduleAsapTask(this._updateTask);
+        // }
     }
-    scrollToIndex(index: number, behavior?: ScrollToIndexOptions): void {
-        throw new Error("Method not implemented.");
+
+    scrollToIndex(index: number, options?: ScrollToIndexOptions): void {
+        isDev && _assertScrollToIndexArgumentsAreValid(index, options);
+        if (this._viewport == null) { return; }
+
+        const normalizedIndex = Math.trunc(index);
+        if (normalizedIndex < 0 || normalizedIndex >= this._dataLength) {
+            if (isDev) {
+                console.error(
+                    `VirtualScrollViewportController.scrollToIndex(${normalizedIndex}): Index is out of bounds.`
+                );
+            }
+            return;
+        }
+
+        const recordIndex = Math.floor(normalizedIndex / this._recordLength);
+        const recordSize = this._expectedRecordSize;
+        const recordStart = recordIndex * recordSize;
+        const recordEnd = recordStart + recordSize;
+        const viewportSize = this._viewport.getViewportSize();
+        const currentScroll = this._viewport.getScrollOffset();
+        const align = options?.align ?? 'start';
+        const extraOffset = options?.offset ?? 0;
+
+        let targetOffset: number;
+        switch (align) {
+            case 'start':
+                targetOffset = recordStart;
+                break;
+            case 'center':
+                targetOffset = recordStart - (viewportSize - recordSize) / 2;
+                break;
+            case 'end':
+                targetOffset = recordEnd - viewportSize;
+                break;
+            case 'auto':
+                if (recordStart < currentScroll) {
+                    targetOffset = recordStart;
+                } else if (recordEnd > currentScroll + viewportSize) {
+                    targetOffset = recordEnd - viewportSize;
+                } else {
+                    targetOffset = currentScroll;
+                }
+                break;
+        }
+
+        targetOffset += extraOffset;
+        const maxScroll = Math.max(0, untrack(this._contentSize) - viewportSize);
+        const clampedOffset = Math.max(0, Math.min(maxScroll, targetOffset));
+
+        this._viewport.scrollByOffset(clampedOffset - currentScroll, options?.behavior);
+        // if (options?.behavior !== 'smooth') {
+        //     this._scrollOffset = this._viewport.getScrollOffset();
+        //     _scheduleAsapTask(this._updateTask);
+        // }
     }
+
     scrollToStart(behavior?: ScrollBehavior): void {
-        throw new Error("Method not implemented.");
+        isDev && _assertScrollBehaviorIsValid(this.scrollToStart, behavior);
+        if (this._viewport == null) { return; }
+
+        const currentScroll = this._viewport.getScrollOffset();
+        this._viewport.scrollByOffset(-currentScroll, behavior);
+        if (behavior !== 'smooth') {
+            this._scrollOffset = this._viewport.getScrollOffset();
+            _scheduleAsapTask(this._updateTask);
+        }
     }
+
     scrollToEnd(behavior?: ScrollBehavior): void {
-        throw new Error("Method not implemented.");
+        isDev && _assertScrollBehaviorIsValid(this.scrollToEnd, behavior);
+        if (this._viewport == null) { return; }
+
+        const currentScroll = this._viewport.getScrollOffset();
+        const maxScroll = Math.max(0, untrack(this._contentSize) - this._viewport.getViewportSize());
+        this._viewport.scrollByOffset(maxScroll - currentScroll, behavior);
+        if (behavior !== 'smooth') {
+            this._scrollOffset = this._viewport.getScrollOffset();
+            _scheduleAsapTask(this._updateTask);
+        }
     }
+
     getItemOffset(index: number): number | undefined {
-        throw new Error("Method not implemented.");
+        isDev && _assertIndexIsValid(this.getItemOffset, index);
+        if (this._viewport == null) { return undefined; }
+
+        const normalizedIndex = Math.trunc(index);
+        if (normalizedIndex < 0 || normalizedIndex >= this._dataLength) {
+            return undefined;
+        }
+
+        const recordIndex = Math.floor(normalizedIndex / this._recordLength);
+        return recordIndex * this._expectedRecordSize - this._viewport.getScrollOffset();
     }
+
     isIndexReachable(index: number): boolean {
-        throw new Error("Method not implemented.");
+        isDev && _assertIndexIsValid(this.isIndexReachable, index);
+        if (this._viewport == null) { return false; }
+
+        const normalizedIndex = Math.trunc(index);
+        return normalizedIndex >= 0 && normalizedIndex < this._dataLength;
     }
 
     private _scheduleScrollTask = () => _scheduleAnimationFrameTask(this._scrollTask);
@@ -1634,7 +1796,7 @@ export function fixedItemSizeStrategy(expectedItemSize: number, bufferPx: number
         untrack(() => {
             _assertIsNumber(
                 expectedItemSize,
-                'fixedItemSizeStrategy(): Invalid first argument! Expected the \'expectedItemSize\' property to be a number.'
+                'fixedItemSizeStrategy(): Invalid first argument! Expected a number.'
             );
             _assertIsNotNaN(
                 expectedItemSize,
@@ -1650,7 +1812,7 @@ export function fixedItemSizeStrategy(expectedItemSize: number, bufferPx: number
             )
             _assertIsNumber(
                 bufferPx,
-                'fixedItemSizeStrategy(): Invalid second argument! Expected the \'bufferPx\' property to be a number or undefined.'
+                'fixedItemSizeStrategy(): Invalid second argument! Expected a number.'
             );
             _assertIsNotNaN(
                 bufferPx,
@@ -1666,7 +1828,7 @@ export function fixedItemSizeStrategy(expectedItemSize: number, bufferPx: number
     return new _FixedRecordSizeStrategy({
         expectedRecordSize: expectedItemSize,
         bufferPx,
-        recordLength: 1,
+        expectedRecordLength: 1,
     });
 }
 
@@ -1694,21 +1856,20 @@ export function fixedRecordSizeStrategy(options: FixedRecordSizeStrategyOptions)
                 'fixedRecordSizeStrategy({ expectedRecordSize }): Invalid argument! Expected a number bigger then zero.'
             )
             _assertIsNumber(
-                options.recordLength,
-                'fixedRecordSizeStrategy({ recordLength }): Invalid argument! Expected the \'recordLength\' property to be a number.'
+                options.expectedRecordLength,
+                'fixedRecordSizeStrategy({ expectedRecordLength }): Invalid argument! Expected the \'expectedRecordLength\' property to be a number.'
             );
             _assertIsNotNaN(
-                options.recordLength,
-                'fixedRecordSizeStrategy({ recordLength }): Invalid argument! NaN is not supported.'
+                options.expectedRecordLength,
+                'fixedRecordSizeStrategy({ expectedRecordLength }): Invalid argument! NaN is not supported.'
             );
             _assertIsFiniteNumber(
-                options.recordLength,
-                'fixedRecordSizeStrategy({ recordLength }): Invalid argument! Infinite numbers are not supported.'
+                options.expectedRecordLength,
+                'fixedRecordSizeStrategy({ expectedRecordLength }): Invalid argument! Infinite numbers are not supported.'
             );
-
             _assertIsNumber(
                 options.bufferPx,
-                'fixedRecordSizeStrategy({ bufferPx }): Invalid argument! Expected the \'bufferPx\' property to be a number or undefined.'
+                'fixedRecordSizeStrategy({ bufferPx }): Invalid argument! Expected the \'bufferPx\' property to be a number.'
             );
             _assertIsNotNaN(
                 options.bufferPx,
@@ -1724,6 +1885,6 @@ export function fixedRecordSizeStrategy(options: FixedRecordSizeStrategyOptions)
     return new _FixedRecordSizeStrategy({
         get expectedRecordSize() { return options.expectedRecordSize; },
         get bufferPx() { return options.bufferPx; },
-        get recordLength() { return options.recordLength; },
+        get expectedRecordLength() { return options.expectedRecordLength; },
     });
 }

@@ -2,7 +2,7 @@ import { Mock } from 'vitest';
 import { _MockResizeObserver } from '../test-utils/moc-resize-observer';
 import { 
     type observeResizing as cdkObserveResizing,
-    type observerMutations as cdkObserverMutations,
+    type observeMutations as cdkObserveMutations,
     type observeBatchedMutations as cdkObserveBatchedMutations,
     type disableShadowDomScanning as cdkDisableShadowDomScanning,
     type CdkBatchedMutationRecord, 
@@ -175,7 +175,7 @@ describe('Observers', () => {
 
         describe('observeMutations()', () => {
 
-            let observeMutations: typeof cdkObserverMutations;
+            let observeMutations: typeof cdkObserveMutations;
             let getPrivates: typeof observersModule._getPrivates;
             let spy: Mock;
             let advanceTime = false;
@@ -195,12 +195,12 @@ describe('Observers', () => {
             })
 
             beforeEach(() => {
-                observeMutations = observersModule.observerMutations;
+                observeMutations = observersModule.observeMutations;
                 getPrivates = observersModule._getPrivates;
             });
 
             it('Should throw an error if it is used outside an owning context.', () => {
-                const errorMessage = 'observerMutations(): An owning context is required!'
+                const errorMessage = 'observeMutations(): An owning context is required!'
                 const div = document.body.appendChild(document.createElement('div'));
 
                 expect(() => observeMutations(div)).toThrow(errorMessage);
@@ -209,7 +209,7 @@ describe('Observers', () => {
 
             it('Should throw an error if the provided argument is not an Element instance or Function', () => {
                 const errorMessage = 
-                    'observerMutations(): Invalid argument. It must be a function returning a DOM Element or a DOM Element instance ' +
+                    'observeMutations(): Invalid argument. It must be a function returning a DOM Element or a DOM Element instance ' +
                     '(e.g. HTMLElement, SVGElement, etc.). It can be also a directly provided Document instance.';
                 const div = document.createElement('div');
                 const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -241,7 +241,7 @@ describe('Observers', () => {
 
             it('Should throw an error if the provided function does not return an element during initialization.', () => {
                 const errorMessage = 
-                    'observerMutations(): Invalid argument. It must be a function returning a DOM Element or a DOM Element instance ' +
+                    'observeMutations(): Invalid argument. It must be a function returning a DOM Element or a DOM Element instance ' +
                     '(e.g. HTMLElement, SVGElement, etc.). It can be also a directly provided Document instance.';
                 const div = document.createElement('div');
                 const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -2118,10 +2118,10 @@ describe('Observers', () => {
 
         describe('observeMutations()', () => {
 
-            let observeMutations: typeof cdkObserverMutations;
+            let observeMutations: typeof cdkObserveMutations;
 
             beforeEach(() => {
-                observeMutations = observersModule.observerMutations;
+                observeMutations = observersModule.observeMutations;
             })
 
             it('Should returns a null getter for directly provided element.', async () => {

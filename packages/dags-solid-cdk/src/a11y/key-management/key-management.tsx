@@ -7,7 +7,7 @@ import { Accessor, batch, createComputed, createContext, createRoot, createSigna
 import { _cancelTask, _createTaskObject, _scheduleAsapTask } from "../../internals/schedulers";
 import { isDev } from "solid-js/web";
 import { _assertExpectedNumber, _assertIsAllowedModifierKeysConfig, _assertIsBoolean, _assertIsElement, _assertIsElementWithFocus, _assertIsFalse, _assertIsFalsy, _assertIsFiniteNumber, _assertIsFunction, _assertIsInOwningContext, _assertIsNotNaN, _assertIsNumber, _assertIsObjectExcludingArray, _assertIsOptionalBoolean, _assertIsOptionalFiniteNumber, _assertIsOptionalNotNaN, _assertIsOptionalNumber, _assertIsOptionalString, _assertIsOptionalTypeaheadConfig, _assertIsOrientationDirection, _assertIsString, _assertIsTrue, _assertIsTruthy } from "../../internals/common-assertions";
-import { observerMutations } from "../../observers/observers";
+import { observeMutations } from "../../observers/observers";
 import { _Notifier } from "../../internals/utils";
 import { addDelegatedEventListener } from "../../event-delegation/event-delegation";
 import { FocusableElement, focusVia, isFocused } from "../focus-management/focus-management";
@@ -2038,7 +2038,7 @@ export class DOMElementKeyManagerItem<T extends Element = Element> implements Ke
         ) && _itemBinding.set(_element, this);
 
         this._dispose = createRoot((dispose) => {
-            const mutationRecordSource = createRoot((dispose) => (this._dispose = dispose, observerMutations(_element)));
+            const mutationRecordSource = createRoot((dispose) => (this._dispose = dispose, observeMutations(_element)));
             this._disabled = createLazyMemo(getOwner()!, () => {
                 mutationRecordSource()
                 if (
